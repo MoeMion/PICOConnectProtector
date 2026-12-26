@@ -1,4 +1,4 @@
-<h1 align="center">PICO Connect Protector</h1>
+<h1 align="center">PICOConnectProtector</h1>
 <p align="center"><strong>Keep your desktop private while you stream</strong></p>
 <p align="center"><a href="./README.md">简体中文</a> · <strong>English</strong></p>
 
@@ -10,19 +10,21 @@ The app **locks Windows before removing the covers** when the last desktop strea
 
 ## Getting started
 
-1. Place `PICOScreenProtector.exe` in a writable folder and double-click it.
-2. Click **PICO互联隐私屏** in the system tray to set cover images, change the emergency shortcut, or enable launch at sign-in.
+1. Place `PICOConnectProtector.exe` in a writable folder and double-click it.
+2. Click **PICOConnectProtector** in the system tray. Use the switch next to each monitor to choose which screens to protect. The app remembers your choices.
 3. Start desktop streaming from your headset. For a PICO virtual display, select **Extend these displays** in Windows display settings.
 
 ## Choose an image for each monitor
 
-Under **物理屏遮罩** (monitor covers), find a display and click **选择图片** (choose image). The app saves a copy in the `images` folder beside the executable and stretches the image to fill that screen. Monitors without an image display solid black.
+Open **更换图片** (change image) and choose **本地图片** (local image), **纯黑** (black), **日辉** (Sunlight), **月影** (Moonlight), or **桌面壁纸** (the monitor’s current Windows wallpaper). The app saves a copy in the `images` folder beside the executable and stretches the image to fill that screen.
 
-![PICO Connect Protector settings](docs/settings.png)
+![PICOConnectProtector settings](docs/settings.png)
 
-## Emergency recovery
+## Pause and resume protection
 
-Hold <kbd>Left Ctrl</kbd> + <kbd>Right Ctrl</kbd> together for **3 seconds** to uncover all physical displays and disable automatic locking for this session. Protection resumes with the next stream.
+Click **关闭保护** (pause protection) or hold <kbd>Left Ctrl</kbd> + <kbd>Right Ctrl</kbd> together for **3 seconds** to uncover all monitors. Ending a stream while protection is paused leaves Windows unlocked.
+
+Click **开启保护** (resume protection) to restore the covers during the same stream. Protection starts automatically with the next stream.
 
 Click **修改** (change) beside **急救恢复** (emergency recovery) to choose a different pair of keys.
 
@@ -43,7 +45,7 @@ go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 wails3 build
 ```
 
-The build produces `bin\PICOScreenProtector.exe`.
+The build produces `bin\PICOConnectProtector.exe`.
 
 ---
 

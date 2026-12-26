@@ -1,4 +1,4 @@
-<h1 align="center">PICO互联隐私屏</h1>
+<h1 align="center">PICOConnectProtector</h1>
 <p align="center"><strong>保护您的串流隐私</strong></p>
 <p align="center"><strong>简体中文</strong> · <a href="./README.en.md">English</a></p>
 
@@ -10,19 +10,21 @@
 
 ## 使用方法
 
-1. 将 `PICOScreenProtector.exe` 放入可写目录，双击运行。
-2. 点击系统托盘中的「PICO互联隐私屏」图标，设置遮罩图片、急救键和开机自启。
+1. 将 `PICOConnectProtector.exe` 放入可写目录，双击运行。
+2. 点击系统托盘中的「PICOConnectProtector」，用每块显示器右侧的开关选择要保护的屏幕。程序会记住您的选择。
 3. 在头显中开始桌面串流。使用 PICO 虚拟屏时，在 Windows 显示设置中选择「扩展这些显示器」。
 
 ## 为每块屏幕设置图片
 
-在「物理屏遮罩」中找到显示器，点击「选择图片」。图片会保存到程序目录下的 `images` 文件夹，并拉伸铺满对应屏幕。未设置图片的屏幕显示纯黑。
+打开「更换图片」菜单，选择「本地图片」「纯黑」「日辉」「月影」或「桌面壁纸」。选择「桌面壁纸」会读取这块显示器当前的壁纸。图片保存在程序目录下的 `images` 文件夹，拉伸铺满对应屏幕。
 
-![PICO互联隐私屏设置窗口](docs/settings.png)
+![PICOConnectProtector 设置窗口](docs/settings.png)
 
-## 急救恢复
+## 暂停与恢复保护
 
-同时按住 <kbd>左 Ctrl</kbd> + <kbd>右 Ctrl</kbd> **3 秒**，立即移除所有遮罩，取消本次串流结束时的自动锁屏。下次串流时自动恢复保护。
+串流时点击「关闭保护」，或同时按住 <kbd>左 Ctrl</kbd> + <kbd>右 Ctrl</kbd> **3 秒**，立即移除所有遮罩。暂停期间结束串流不会锁屏。
+
+点击「开启保护」即可在本次串流中恢复保护。下次串流时自动开启。
 
 点击「急救恢复」旁的「修改」，可自定义两个按键。
 
@@ -43,7 +45,7 @@ go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 wails3 build
 ```
 
-输出文件为 `bin\PICOScreenProtector.exe`。
+输出文件为 `bin\PICOConnectProtector.exe`。
 
 ---
 
