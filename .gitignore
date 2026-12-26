@@ -1,0 +1,27 @@
+/.work/
+/bin/
+*.exe
+*.exe~
+*.syso
+*.test
+*.log
+*.tmp
+
+# Local settings and user-selected images
+/images/
+/rescue.json
+/.env*
+
+# Keep only build inputs and published README illustrations
+/build/*
+!/build/info.json
+!/build/windows.manifest
+/docs/*
+!/docs/space-pro.png
+!/docs/settings.png
+
+/.idea/
+/.vscode/
+Thumbs.db
+Desktop.ini
+.DS_Store
