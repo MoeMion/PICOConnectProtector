@@ -30,6 +30,11 @@ type Status struct {
 	Streaming, Paused             bool
 	Monitors                      []Monitor
 	PICO                          []Bounds
+	remoteDisplayError            bool
+}
+
+func (s Status) ProtectionError() bool {
+	return s.Streaming && !s.Paused && s.State == "error" && !s.remoteDisplayError
 }
 
 func classify(adapter, device, name string, tech uint32) kind {

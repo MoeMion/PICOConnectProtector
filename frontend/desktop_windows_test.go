@@ -353,10 +353,27 @@ func TestWindowControls(t *testing.T) {
 		Services: []application.Service{application.NewService(d)},
 	})
 	d.createWindow(windowOptions())
+	d.tray = d.app.SystemTray.New().SetIcon(icon)
 	d.window.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
 		go func() {
 			defer d.app.Quit()
-			d.window.Show()
+			idleError := display.Status{State: "error", Problem: "读取显示路径失败"}
+			protected := display.Status{State: "protected", Streaming: true}
+			for _, s := range []display.Status{idleError, {State: "waiting"}, protected,
+				{State: "error", Streaming: true, Paused: true}, idleError} {
+				d.publish(s)
+				if d.window.IsVisible() {
+					t.Error("待命、正常保护或暂停期间意外弹窗", s)
+					return
+				}
+			}
+			// 待命和串流的状态名均为 error，仍需提示新出现的保护异常。
+			alert := display.Status{State: "error", Streaming: true, Problem: "无法创建遮罩窗口"}
+			d.publish(alert)
+			if !d.window.IsVisible() {
+				t.Error("串流保护异常未显示窗口")
+				return
+			}
 			check := func(action string, changed func() bool) bool {
 				t.Log(action)
 				d.window.ExecJS(fmt.Sprintf(`document.querySelector('[data-wml-window="%s"]').click()`, action))
@@ -374,8 +391,26 @@ func TestWindowControls(t *testing.T) {
 				!check("Minimise", d.window.IsMinimised) {
 				return
 			}
-			d.window.UnMinimise()
-			check("Close", func() bool { return !d.window.IsVisible() })
+			d.publish(protected)
+			if !d.window.IsMinimised() {
+				t.Error("保护恢复时意外还原窗口")
+				return
+			}
+			d.publish(alert)
+			if d.window.IsMinimised() || !check("Close", func() bool { return !d.window.IsVisible() }) {
+				t.Error("新一轮保护异常未正常还原或关闭窗口")
+				return
+			}
+			alert.Problem = "无法覆盖显示器"
+			d.publish(alert)
+			if d.window.IsVisible() {
+				t.Error("连续异常重复弹窗")
+			}
+			d.publish(display.Status{State: "waiting"})
+			d.show()
+			if !d.window.IsVisible() {
+				t.Error("手动打开设置失败")
+			}
 		}()
 	})
 	if err := d.app.Run(); err != nil {

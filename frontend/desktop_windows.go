@@ -164,11 +164,8 @@ func (d *Desktop) SetAutostart(enable bool) error {
 	return d.app.Autostart.Disable()
 }
 
-func (d *Desktop) show() {
-	if d.window.IsMinimised() {
-		d.window.UnMinimise()
-	}
-	if s := d.Status(); s.Streaming && len(s.PICO) > 0 && !s.Paused {
+func (d *Desktop) position(s display.Status) {
+	if s.Streaming && len(s.PICO) > 0 && !s.Paused {
 		p := s.PICO[0]
 		application.InvokeSync(func() {
 			h := uintptr(d.window.NativeWindow())
@@ -178,6 +175,13 @@ func (d *Desktop) show() {
 	} else if !d.window.IsVisible() {
 		d.window.Center()
 	}
+}
+
+func (d *Desktop) show() {
+	if d.window.IsMinimised() {
+		d.window.UnMinimise()
+	}
+	d.position(d.Status())
 	d.window.Show().Focus()
 }
 
@@ -190,8 +194,10 @@ func (d *Desktop) publish(s display.Status) {
 	label := map[string]string{"waiting": "等待 PICO 串流", "protected": "隐私保护中", "paused": "已暂停保护", "inactive": "未启用屏幕保护", "error": "保护异常"}
 	d.tray.SetTooltip(title + " · " + label[s.State])
 	d.app.Event.Emit("status", s)
-	if (s.State == "error" || s.State == "protected" && d.window.IsVisible()) && prev.State != s.State {
+	if s.ProtectionError() && !prev.ProtectionError() {
 		d.show()
+	} else if s.State == "protected" && prev.State != s.State && d.window.IsVisible() && !d.window.IsMinimised() {
+		d.position(s)
 	}
 }
 

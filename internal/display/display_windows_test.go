@@ -18,6 +18,24 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestProtectionError(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status Status
+		want   bool
+	}{
+		{"待命异常", Status{State: "error"}, false},
+		{"正常串流", Status{Streaming: true, State: "protected"}, false},
+		{"暂停保护", Status{Streaming: true, Paused: true, State: "error"}, false},
+		{"远程桌面切换", Status{Streaming: true, State: "error", remoteDisplayError: true}, false},
+		{"串流保护异常", Status{Streaming: true, State: "error"}, true},
+	} {
+		if got := tc.status.ProtectionError(); got != tc.want {
+			t.Errorf("%s 的保护告警为 %t，期望 %t", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestInspect(t *testing.T) {
 	if unsafe.Sizeof(path{}) != 72 || unsafe.Sizeof(mode{}) != 64 || unsafe.Sizeof(targetName{}) != 420 || unsafe.Sizeof(adapterName{}) != 276 {
 		t.Fatal("Win32 数据结构大小异常")

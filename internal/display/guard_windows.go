@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"golang.org/x/sys/windows"
 	"picoconnectprotector/internal/stream"
 )
 
@@ -222,6 +223,11 @@ func Run(images *Images, keys *RescueKeys, changes, quit <-chan struct{}, protec
 				if err == nil && current.Problem != "" && !g.paused {
 					err = errors.New(current.Problem)
 				}
+			} else if s.Streaming && errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+				// 仅过滤非控制台会话的显示枚举权限错误。遮罩和急救键失败仍需告警。
+				var session uint32
+				s.remoteDisplayError = windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &session) == nil &&
+					session != windows.WTSGetActiveConsoleSessionId()
 			}
 		}
 		// 待命时由 Windows 的显示变化消息和串流事件唤醒。
