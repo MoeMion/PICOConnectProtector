@@ -1,6 +1,10 @@
 <h1 align="center">PICOConnectProtector</h1>
 <p align="center"><strong>Keep your desktop private while you stream</strong></p>
 <p align="center"><a href="./README.md">简体中文</a> · <strong>English</strong></p>
+<p align="center">
+  <a href="https://github.com/MoeMion/PICOConnectProtector/releases/download/v1.0.0/PICOConnectProtector.exe"><strong>Download PICOConnectProtector.exe (Windows x64)</strong></a>
+  · <a href="https://github.com/MoeMion/PICOConnectProtector/releases/tag/v1.0.0">v1.0.0 release notes</a>
+</p>
 
 When you stream your desktop to [PICO Space Pro](https://www.picoxr.com/cn/products/pico-space-pro) through PICO Connect, the app automatically covers your laptop screen and external monitors.
 
