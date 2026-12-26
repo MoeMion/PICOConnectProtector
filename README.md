@@ -2,8 +2,8 @@
 <p align="center"><strong>保护您的串流隐私</strong></p>
 <p align="center"><strong>简体中文</strong> · <a href="./README.en.md">English</a></p>
 <p align="center">
-  <a href="https://github.com/MoeMion/PICOConnectProtector/releases/download/v1.0.0/PICOConnectProtector.exe"><strong>下载 PICOConnectProtector.exe（Windows x64）</strong></a>
-  · <a href="https://github.com/MoeMion/PICOConnectProtector/releases/tag/v1.0.0">v1.0.0 发布说明</a>
+  <a href="https://github.com/MoeMion/PICOConnectProtector/releases/latest/download/PICOConnectProtector.exe"><strong>下载 PICOConnectProtector.exe（Windows x64）</strong></a>
+  · <a href="https://github.com/MoeMion/PICOConnectProtector/releases/latest">最新版发布说明</a>
 </p>
 
 通过 PICO 互联将主机桌面串流到 [PICO Space Pro](https://www.picoxr.com/cn/products/pico-space-pro) 时，隐私屏会自动遮住您选中的显示器。
