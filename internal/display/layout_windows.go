@@ -21,14 +21,15 @@ type Bounds struct{ X, Y, Width, Height int }
 type Monitor struct {
 	Bounds
 	ID, Name, Preview, Problem string
-	Shared                     bool
+	Shared, Enabled            bool
+	DevicePath                 string `json:"-"`
 }
 
 type Status struct {
-	State, Problem string
-	Streaming      bool
-	Monitors       []Monitor
-	PICO           []Bounds
+	State, Problem, SettingsError string
+	Streaming, Paused             bool
+	Monitors                      []Monitor
+	PICO                          []Bounds
 }
 
 func classify(adapter, device, name string, tech uint32) kind {
@@ -70,11 +71,12 @@ func Inspect() (Status, error) {
 			if name == "" {
 				name = "显示器"
 			}
-			if device == "" {
-				device = fmt.Sprintf("%s#%d", adapter, p.Target.ID)
+			identity := device
+			if identity == "" {
+				identity = fmt.Sprintf("%s#%d", adapter, p.Target.ID)
 			}
-			sum := sha256.Sum256([]byte(strings.ToUpper(device)))
-			s.Monitors = append(s.Monitors, Monitor{Bounds: b, ID: fmt.Sprintf("%x", sum[:12]), Name: name})
+			sum := sha256.Sum256([]byte(strings.ToUpper(identity)))
+			s.Monitors = append(s.Monitors, Monitor{Bounds: b, ID: fmt.Sprintf("%x", sum[:12]), Name: name, DevicePath: device})
 		}
 	}
 	slices.SortFunc(s.Monitors, func(a, b Monitor) int {

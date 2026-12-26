@@ -2,25 +2,34 @@ package frontend
 
 import (
 	"embed"
+	"encoding/base64"
 	"errors"
 	"log"
+	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/w32"
-	"picoscreenprotector/internal/display"
+	"golang.org/x/sys/windows/registry"
+	"picoconnectprotector/internal/display"
 )
 
-//go:embed index.html icon.png
+//go:embed index.html icon.png evening.svg valley.svg
 var assets embed.FS
 
 //go:embed icon.png
 var icon []byte
 
-const title = "PICO互联隐私屏"
+const (
+	title = "PICOConnectProtector"
+	// 与旧版共用互斥标识，防止两个托盘进程同时控制屏幕。
+	instanceID = "PICOScreenProtector"
+)
 
 type Desktop struct {
 	app           *application.App
@@ -30,6 +39,8 @@ type Desktop struct {
 	images        *display.Images
 	keys          display.RescueKeys
 	changes, quit chan struct{}
+	protection    chan display.ProtectionRequest
+	stopped       chan struct{}
 }
 
 func (d *Desktop) Status() display.Status {
@@ -40,6 +51,33 @@ func (d *Desktop) Status() display.Status {
 }
 
 func (d *Desktop) Autostart() (bool, error) { return d.app.Autostart.IsEnabled() }
+
+// 只迁移与本程序位于同一目录的旧版启动项。
+func (d *Desktop) migrateAutostart() error {
+	exe, err := os.Executable()
+	if err != nil || !strings.EqualFold(filepath.Base(exe), title+".exe") {
+		return err
+	}
+	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Run`, registry.QUERY_VALUE|registry.SET_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	old, _, err := key.GetStringValue(instanceID)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !strings.EqualFold(strings.Trim(old, `"`), filepath.Join(filepath.Dir(exe), instanceID+".exe")) {
+		return err
+	}
+	if err := d.SetAutostart(true); err != nil {
+		return err
+	}
+	return key.DeleteValue(instanceID)
+}
 
 func (d *Desktop) RescueSettings() display.RescueSettings {
 	return application.InvokeSyncWithResult(d.keys.Settings)
@@ -52,26 +90,76 @@ func (d *Desktop) SetRescueKeys(first, second uint16) (display.RescueSettings, e
 	})
 }
 
-func (d *Desktop) SetImage(id, data string) error {
+func (d *Desktop) monitor(id string) (display.Monitor, error) {
 	for _, m := range d.Status().Monitors {
-		if m.ID != id || m.Shared {
-			continue
+		if m.ID == id && !m.Shared {
+			return m, nil
 		}
-		if err := d.images.Save(id, data); err != nil {
-			return err
-		}
-		select {
-		case d.changes <- struct{}{}:
-		default:
-		}
-		return nil
 	}
-	return errors.New("显示器已断开")
+	return display.Monitor{}, errors.New("显示器已断开或正在复制其他屏幕")
+}
+
+func (d *Desktop) Wallpaper(id string) (string, error) {
+	m, err := d.monitor(id)
+	if err != nil {
+		return "", err
+	}
+	path, err := m.WallpaperPath()
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", errors.New("无法读取当前壁纸文件")
+	}
+	return "data:" + http.DetectContentType(data) + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
+func (d *Desktop) SetImage(id, data string) error {
+	if _, err := d.monitor(id); err != nil {
+		return err
+	}
+	if err := d.images.Save(id, data); err != nil {
+		return err
+	}
+	d.refresh()
+	return nil
+}
+
+func (d *Desktop) SetMonitorEnabled(id string, enabled bool) error {
+	if _, err := d.monitor(id); err != nil {
+		return err
+	}
+	if err := d.images.SetEnabled(id, enabled); err != nil {
+		return err
+	}
+	d.refresh()
+	return nil
+}
+
+func (d *Desktop) SetProtection(enabled bool) error {
+	if !d.Status().Streaming {
+		return errors.New("桌面串流已结束")
+	}
+	req := display.ProtectionRequest{Enabled: enabled, Result: make(chan error, 1)}
+	select {
+	case d.protection <- req:
+		return <-req.Result
+	case <-d.stopped:
+		return errors.New("保护服务已退出")
+	}
+}
+
+func (d *Desktop) refresh() {
+	select {
+	case d.changes <- struct{}{}:
+	default:
+	}
 }
 
 func (d *Desktop) SetAutostart(enable bool) error {
 	if enable {
-		return d.app.Autostart.EnableWithOptions(application.AutostartOptions{Identifier: "PICOScreenProtector"})
+		return d.app.Autostart.EnableWithOptions(application.AutostartOptions{Identifier: title})
 	}
 	return d.app.Autostart.Disable()
 }
@@ -80,7 +168,7 @@ func (d *Desktop) show() {
 	if d.window.IsMinimised() {
 		d.window.UnMinimise()
 	}
-	if s := d.Status(); s.Streaming && len(s.PICO) > 0 && s.State != "paused" {
+	if s := d.Status(); s.Streaming && len(s.PICO) > 0 && !s.Paused {
 		p := s.PICO[0]
 		application.InvokeSync(func() {
 			h := uintptr(d.window.NativeWindow())
@@ -99,7 +187,7 @@ func (d *Desktop) publish(s display.Status) {
 		return
 	}
 	d.status.Store(&s)
-	label := map[string]string{"waiting": "等待 PICO 串流", "protected": "隐私保护中", "paused": "已恢复全部屏幕", "error": "保护异常"}
+	label := map[string]string{"waiting": "等待 PICO 串流", "protected": "隐私保护中", "paused": "已暂停保护", "inactive": "未启用屏幕保护", "error": "保护异常"}
 	d.tray.SetTooltip(title + " · " + label[s.State])
 	d.app.Event.Emit("status", s)
 	if (s.State == "error" || s.State == "protected" && d.window.IsVisible()) && prev.State != s.State {
@@ -107,18 +195,42 @@ func (d *Desktop) publish(s display.Status) {
 	}
 }
 
+func windowOptions() application.WebviewWindowOptions {
+	return application.WebviewWindowOptions{
+		Title: title, URL: "/", Width: 514, Height: 600, MinWidth: 460, MinHeight: 410,
+		Hidden: true, Frameless: true,
+		MinimiseButtonState: application.ButtonEnabled,
+		MaximiseButtonState: application.ButtonEnabled,
+		CloseButtonState:    application.ButtonEnabled,
+		Windows:             application.WindowsWindow{NonClientRegionSupport: true},
+	}
+}
+
+func (d *Desktop) createWindow(opts application.WebviewWindowOptions) {
+	d.window = d.app.Window.NewWithOptions(opts)
+	d.keys.Window = d.window
+	d.window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		e.Cancel()
+		d.window.Hide()
+	})
+}
+
 func newDesktop() *Desktop {
 	exe, err := os.Executable()
 	if err != nil {
 		log.Fatal(err)
 	}
-	d := &Desktop{images: display.NewImages(exe), keys: display.NewRescueKeys(exe), changes: make(chan struct{}, 1), quit: make(chan struct{}, 1)}
+	d := &Desktop{
+		images: display.NewImages(exe), keys: display.NewRescueKeys(exe),
+		changes: make(chan struct{}, 1), quit: make(chan struct{}, 1),
+		protection: make(chan display.ProtectionRequest), stopped: make(chan struct{}),
+	}
 	d.app = application.New(application.Options{
 		Name: title, Icon: icon,
 		Assets:   application.AssetOptions{Handler: application.BundledAssetFileServer(assets)},
 		Services: []application.Service{application.NewService(d)},
 		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: "PICOScreenProtector",
+			UniqueID: instanceID,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
 				if d.window != nil {
 					d.show()
@@ -131,27 +243,17 @@ func newDesktop() *Desktop {
 				d.keys.Handle(hwnd, msg, wp, lp)
 				switch msg {
 				case 0x007e, 0x0219, 0x0218: // WM_DISPLAYCHANGE、WM_DEVICECHANGE、WM_POWERBROADCAST
-					select {
-					case d.changes <- struct{}{}:
-					default:
-					}
+					d.refresh()
 				}
 				return 0, false
 			},
 		},
 	})
-	d.window = d.app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title: title, URL: "/", Width: 514, Height: 600, MinWidth: 460, MinHeight: 410, Hidden: true,
-	})
-	d.keys.Window = d.window
-	d.window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-		e.Cancel()
-		d.window.Hide()
-	})
+	d.createWindow(windowOptions())
 	d.tray = d.app.SystemTray.New().SetIcon(icon).OnClick(d.show)
 	d.tray.SetTooltip(title)
 	menu := d.app.NewMenu()
-	menu.Add("打开" + title + "设置").OnClick(func(*application.Context) { d.show() })
+	menu.Add("打开 " + title + " 设置").OnClick(func(*application.Context) { d.show() })
 	menu.AddSeparator()
 	menu.Add("退出（保护中将锁屏并恢复）").OnClick(func(*application.Context) {
 		select {
@@ -165,9 +267,13 @@ func newDesktop() *Desktop {
 
 func Run() {
 	d := newDesktop()
+	if err := d.migrateAutostart(); err != nil {
+		log.Printf("迁移旧版启动项失败 %v", err)
+	}
 	d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		go func() {
-			display.Run(d.images, &d.keys, d.changes, d.quit, d.publish)
+			display.Run(d.images, &d.keys, d.changes, d.quit, d.protection, d.publish)
+			close(d.stopped)
 			d.app.Quit()
 		}()
 	})

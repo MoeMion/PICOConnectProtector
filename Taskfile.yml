@@ -6,4 +6,4 @@ tasks:
     cmds:
       - wails3 generate icons -input frontend/icon.png -windowsfilename build/icon.ico -macfilename=
       - wails3 generate syso -arch amd64 -icon build/icon.ico -manifest build/windows.manifest -info build/info.json -out resource_windows_amd64.syso
-      - go build -tags production -trimpath -ldflags="-s -w -H windowsgui" -o bin/PICOScreenProtector.exe .
+      - go build -tags production -trimpath -ldflags="-s -w -H windowsgui" -o bin/PICOConnectProtector.exe .

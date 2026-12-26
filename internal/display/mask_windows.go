@@ -11,7 +11,7 @@ import (
 )
 
 var (
-	className, _ = windows.UTF16PtrFromString("PICOScreenProtector.Cover")
+	className, _ = windows.UTF16PtrFromString("PICOConnectProtector.Cover")
 	black        = w32.GetStockObject(w32.BLACK_BRUSH)
 	stretch      = windows.NewLazySystemDLL("gdi32.dll").NewProc("StretchDIBits")
 	// 窗口及其绘制数据只在 Wails 的 Windows 消息线程上访问。

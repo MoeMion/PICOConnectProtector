@@ -215,24 +215,98 @@ func TestRescueFileErrors(t *testing.T) {
 }
 
 func TestEmergency(t *testing.T) {
-	g := guard{engaged: true}
-	if err := g.rescue(); err != nil {
+	g := Guard{engaged: true, images: NewImages(filepath.Join(t.TempDir(), "工具.exe"))}
+	if err := g.SetProtection(false); err != nil {
 		t.Fatal(err)
 	}
 	s := Status{Streaming: true}
-	if err := g.update(&s); err != nil || s.State != "paused" || g.engaged {
+	if err := g.Update(&s); err != nil || s.State != "paused" || g.engaged {
 		t.Fatal("急救后重复进入保护")
 	}
 	s.PICO = []Bounds{{Width: 1920, Height: 1080}}
-	if err := g.update(&s); err != nil || s.State != "paused" {
+	if err := g.Update(&s); err != nil || s.State != "paused" {
 		t.Fatal("串流期间更改虚拟屏不应重新启用保护")
+	}
+	if err := g.SetProtection(true); err != nil || g.paused {
+		t.Fatal("急救后手动开启保护失败", err)
+	}
+	if err := g.SetProtection(false); err != nil || !g.paused {
+		t.Fatal("手动关闭保护失败", err)
 	}
 	s.Streaming = false
 	if err := g.leave(); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.update(&s); err != nil || s.State != "waiting" || g.paused {
+	if err := g.Update(&s); err != nil || s.State != "waiting" || g.paused {
 		t.Fatal("断开后未重新待命")
+	}
+}
+
+func TestMonitorSelection(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "工具.exe")
+	a := Monitor{ID: "123456789012345678901234", Bounds: Bounds{Width: 100, Height: 50}}
+	b := Monitor{ID: "abcdefabcdefabcdefabcdef", Bounds: Bounds{X: 100, Width: 100, Height: 50}}
+	s := Status{Streaming: true, Monitors: []Monitor{a, b}}
+	im := NewImages(exe)
+	if targets, shared := im.targets(&s); shared || len(targets) != 2 {
+		t.Fatal("默认保护全部屏幕")
+	}
+	if err := im.SetEnabled(a.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	im = NewImages(exe)
+	targets, _ := im.targets(&s)
+	if _, ok := targets[b.Bounds]; !ok || len(targets) != 1 || s.Monitors[0].Enabled {
+		t.Fatal("重启后未保留单屏选择")
+	}
+	s.PICO = []Bounds{b.Bounds}
+	if targets, shared := im.targets(&s); !shared || len(targets) != 0 {
+		t.Fatal("不应遮住与 PICO 共用的画面")
+	}
+	s.PICO = nil
+	if err := im.SetEnabled(b.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	g := Guard{images: im, engaged: true}
+	if err := g.Update(&s); err != nil || s.State != "inactive" || g.engaged {
+		t.Fatal("关闭最后一块屏幕后仍在保护", err)
+	}
+	if err := im.SetEnabled(a.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	s.Monitors[1].Bounds = a.Bounds
+	targets, _ = NewImages(exe).targets(&s)
+	if len(targets) != 1 || !s.Monitors[1].Shared || !s.Monitors[1].Enabled {
+		t.Fatal("物理复制屏未共用保护设置")
+	}
+	if err := im.SetEnabled("", true); err == nil {
+		t.Fatal("错误标识不应被保存")
+	}
+}
+
+func TestDesktopWallpaper(t *testing.T) {
+	if os.Getenv("PICO_TEST_WALLPAPER") != "1" {
+		t.Skip("需要已设置图片壁纸的 Windows 桌面")
+	}
+	paths, _, err := query()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range paths {
+		_, device, _, err := identify(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file, err := (Monitor{DevicePath: device}).WallpaperPath()
+		if err != nil {
+			t.Error(err)
+			continue
+		}
+		info, err := os.Stat(file)
+		if err != nil || info.Size() == 0 {
+			t.Fatal("无法读取壁纸文件")
+		}
+		t.Log("已读取桌面壁纸", info.Size(), "字节")
 	}
 }
 

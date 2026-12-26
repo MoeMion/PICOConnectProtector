@@ -3,8 +3,8 @@
   "info": {"0804":{
     "FileVersion":"1.0.0",
     "ProductVersion":"1.0.0",
-    "FileDescription":"PICO互联隐私屏",
-    "ProductName":"PICO互联隐私屏",
-    "OriginalFilename":"PICOScreenProtector.exe"
+    "FileDescription":"PICOConnectProtector",
+    "ProductName":"PICOConnectProtector",
+    "OriginalFilename":"PICOConnectProtector.exe"
   }}
 }

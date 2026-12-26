@@ -1,6 +1,6 @@
 package main
 
-import "picoscreenprotector/frontend"
+import "picoconnectprotector/frontend"
 
 func main() {
 	frontend.Run()

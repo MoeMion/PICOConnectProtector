@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="3840" height="2160" viewBox="0 0 400 225">
+  <title>日辉</title>
+  <defs>
+    <linearGradient id="sunset" x1=".3" y1="0" x2=".45" y2=".75">
+      <stop stop-color="#6052b5"/><stop offset=".44" stop-color="#e37f9d"/><stop offset=".75" stop-color="#ffb37f"/><stop offset="1" stop-color="#ffe5a6"/>
+    </linearGradient>
+    <linearGradient id="sand" x1=".18" y1=".1" x2=".65" y2="1">
+      <stop stop-color="#ffac83"/><stop offset=".42" stop-color="#c25d84"/><stop offset="1" stop-color="#443672"/>
+    </linearGradient>
+    <linearGradient id="shadowSand" x1=".5" y1="0" x2=".7" y2=".95">
+      <stop stop-color="#863c6f"/><stop offset="1" stop-color="#271c4b"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="225" fill="url(#sunset)"/>
+  <circle cx="259" cy="103" r="68" fill="#ffc77c" opacity=".24"/>
+  <circle cx="259" cy="103" r="43" fill="#fff3c5"/>
+  <path d="M0 106Q45 87 94 105T207 119Q333 97 400 61V225H0" fill="#dd8091"/>
+  <path d="M0 72C114 53 172 159 296 132Q358 115 400 123V225H0" fill="url(#sand)"/>
+  <path d="M0 72Q78 67 185 158Q102 124 0 128" fill="#9c507a"/>
+  <path d="M0 133C102 166 205 162 278 134Q351 109 400 100V225H0" fill="url(#sand)"/>
+  <path d="M400 100C282 131 330 200 120 202L400 225" fill="url(#shadowSand)"/>
+  <path d="M0 218C111 216 217 130 400 161V225H0" fill="url(#sand)"/>
+  <path d="M0 167Q77 128 202 188T400 208V225H0" fill="url(#shadowSand)"/>
+  <path d="M0 206Q71 156 157 180Q231 193 251 225H0" fill="#221c49"/>
+  <path d="M129 66q7-3 12 2 4-7 11-7m10-12q5-2 8 2 2-4 8-5" stroke="#5a3458" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+</svg>

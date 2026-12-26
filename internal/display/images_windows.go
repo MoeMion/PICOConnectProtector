@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"golang.org/x/image/draw"
@@ -20,13 +22,45 @@ type picture struct {
 }
 
 type Images struct {
-	dir   string
-	mu    sync.Mutex
-	cache map[string]*picture
+	dir           string
+	mu            sync.Mutex
+	cache         map[string]*picture
+	disabled      []string
+	settingsError string
 }
 
 func NewImages(executable string) *Images {
-	return &Images{dir: filepath.Join(filepath.Dir(executable), "images"), cache: make(map[string]*picture)}
+	im := &Images{dir: filepath.Join(filepath.Dir(executable), "images"), cache: make(map[string]*picture)}
+	data, err := os.ReadFile(filepath.Join(im.dir, "disabled.json"))
+	if !errors.Is(err, os.ErrNotExist) && (err != nil || json.Unmarshal(data, &im.disabled) != nil) {
+		im.disabled = nil
+		im.settingsError = "显示器设置读取失败，已启用全部屏幕"
+	}
+	return im
+}
+
+func (im *Images) SetEnabled(id string, enabled bool) error {
+	if _, err := hex.DecodeString(id); err != nil || len(id) != 24 {
+		return errors.New("无效的显示器标识")
+	}
+	im.mu.Lock()
+	defer im.mu.Unlock()
+	next := slices.DeleteFunc(slices.Clone(im.disabled), func(item string) bool { return item == id })
+	if !enabled {
+		next = append(next, id)
+	}
+	data, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(im.dir, 0755); err != nil {
+		return err
+	}
+	if err := saveFile(filepath.Join(im.dir, "disabled.json"), data); err != nil {
+		return err
+	}
+	im.disabled, im.settingsError = next, ""
+	return nil
 }
 
 func decode(data []byte) (*picture, error) {

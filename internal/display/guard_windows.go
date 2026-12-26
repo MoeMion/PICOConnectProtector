@@ -6,10 +6,10 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"picoscreenprotector/internal/stream"
+	"picoconnectprotector/internal/stream"
 )
 
-type guard struct {
+type Guard struct {
 	images          *Images
 	windows         masks
 	engaged, paused bool
@@ -17,7 +17,11 @@ type guard struct {
 	emergency       <-chan struct{}
 }
 
-func (g *guard) clear() error {
+func NewGuard(images *Images, keys *RescueKeys) *Guard {
+	return &Guard{images: images, windows: make(masks), keys: keys}
+}
+
+func (g *Guard) clear() error {
 	if len(g.windows) == 0 && g.emergency == nil {
 		return nil
 	}
@@ -35,7 +39,7 @@ func (g *guard) clear() error {
 	})
 }
 
-func (g *guard) leave() error {
+func (g *Guard) leave() error {
 	if g.engaged && !g.paused {
 		select {
 		case <-g.emergency:
@@ -50,32 +54,81 @@ func (g *guard) leave() error {
 	return g.clear()
 }
 
-func (g *guard) rescue() error {
+func (g *Guard) SetProtection(enabled bool) error {
+	if enabled {
+		g.paused = false
+		return nil
+	}
 	g.engaged, g.paused = false, true
 	return g.clear()
 }
 
-func (images *Images) Describe(s *Status) map[Bounds]*picture {
+// 在解码图片之前确定保护范围，避免短暂遮住已关闭保护的屏幕。
+func (images *Images) targets(s *Status) (map[Bounds]*picture, bool) {
+	images.mu.Lock()
+	defer images.mu.Unlock()
+	s.SettingsError = images.settingsError
+	enabled := make(map[Bounds]bool)
 	wanted := make(map[Bounds]*picture)
+	shared := false
 	for i := range s.Monitors {
 		d := &s.Monitors[i]
-		if p, ok := wanted[d.Bounds]; ok {
-			d.Preview, d.Problem, d.Shared = p.preview, "复制屏共用同一遮罩", true
+		d.Enabled, d.Shared = enabled[d.Bounds]
+		if d.Shared {
+			continue
+		}
+		d.Enabled = !slices.Contains(images.disabled, d.ID)
+		enabled[d.Bounds] = d.Enabled
+		if !d.Enabled {
+			continue
+		}
+		if slices.Contains(s.PICO, d.Bounds) {
+			shared = true
+			continue
+		}
+		wanted[d.Bounds] = nil
+	}
+	return wanted, shared
+}
+
+func (images *Images) Describe(s *Status) {
+	images.targets(s)
+	images.previews(s, nil)
+}
+
+func (images *Images) previews(s *Status, wanted map[Bounds]*picture) {
+	previews := make(map[Bounds]string)
+	for i := range s.Monitors {
+		d := &s.Monitors[i]
+		if preview, ok := previews[d.Bounds]; ok {
+			d.Preview, d.Problem = preview, "复制屏共用同一遮罩"
 			continue
 		}
 		p := images.get(d.ID)
 		d.Preview, d.Problem = p.preview, p.problem
-		wanted[d.Bounds] = p
+		previews[d.Bounds] = p.preview
+		if _, ok := wanted[d.Bounds]; ok {
+			wanted[d.Bounds] = p
+		}
 	}
-	return wanted
 }
 
-func (g *guard) update(s *Status) error {
+func (g *Guard) Update(s *Status) error {
+	s.Paused = g.paused
+	wanted, shared := g.images.targets(s)
 	switch {
 	case !s.Streaming:
 		s.State = "waiting"
 	case g.paused:
 		s.State = "paused"
+		if err := g.clear(); err != nil {
+			return err
+		}
+	case len(wanted) == 0 && !shared:
+		s.State = "inactive"
+		if len(s.Monitors) > 0 {
+			g.engaged = false
+		}
 		if err := g.clear(); err != nil {
 			return err
 		}
@@ -88,36 +141,27 @@ func (g *guard) update(s *Status) error {
 			g.emergency = events
 		}
 		g.engaged = true
-		initial := make(map[Bounds]*picture)
-		shared := false
 		added := false
-		for _, d := range s.Monitors {
-			if slices.Contains(s.PICO, d.Bounds) {
-				shared = true
-				continue
-			}
-			initial[d.Bounds] = nil
-			if _, ok := g.windows[d.Bounds]; !ok {
+		for b := range wanted {
+			if _, ok := g.windows[b]; !ok {
 				added = true
+				break
 			}
 		}
 		// 先对新增区域铺黑，避免从磁盘解码图片期间显示桌面。
-		if added || len(initial) != len(g.windows) {
+		if added || len(wanted) != len(g.windows) {
 			if err := application.InvokeSyncWithError(func() error {
 				for b, h := range g.windows {
-					if _, ok := initial[b]; ok {
-						initial[b] = paintData[h]
+					if _, ok := wanted[b]; ok {
+						wanted[b] = paintData[h]
 					}
 				}
-				return g.windows.sync(initial)
+				return g.windows.sync(wanted)
 			}); err != nil {
 				return err
 			}
 		}
-		wanted := g.images.Describe(s)
-		for _, p := range s.PICO {
-			delete(wanted, p)
-		}
+		g.images.previews(s, wanted)
 		if err := application.InvokeSyncWithError(func() error { return g.windows.sync(wanted) }); err != nil {
 			return err
 		}
@@ -127,24 +171,42 @@ func (g *guard) update(s *Status) error {
 		s.State = "protected"
 		return nil
 	}
-	g.images.Describe(s)
+	g.images.previews(s, nil)
 	return nil
 }
 
-func Run(images *Images, keys *RescueKeys, changes, quit <-chan struct{}, publish func(Status)) {
+type ProtectionRequest struct {
+	Enabled bool
+	Result  chan error
+}
+
+func Run(images *Images, keys *RescueKeys, changes, quit <-chan struct{}, protection <-chan ProtectionRequest, publish func(Status)) {
 	stop := make(chan struct{})
 	defer close(stop)
-	g := guard{images: images, windows: make(masks), keys: keys}
+	g := NewGuard(images, keys)
 	updates := make(chan stream.State)
 	go stream.Watch(stop, updates)
 	var current stream.State
 	var exit bool
+	var pending chan error
 	for {
-		var s Status
+		s := Status{Streaming: current.Active, Paused: g.paused}
 		var err error
 		next := updates
 		// 串流结束时先锁定和撤罩，避免显示器热插拔期间枚举失败阻塞锁屏。
 		if exit || !current.Active {
+			// 断开和手动关闭同时到达时，在请求锁屏之前处理关闭操作。
+			if g.engaged {
+				select {
+				case req := <-protection:
+					if req.Enabled {
+						req.Result <- errors.New("桌面串流已结束")
+					} else {
+						req.Result <- g.SetProtection(false)
+					}
+				default:
+				}
+			}
 			err = g.leave()
 			if err != nil {
 				next = nil
@@ -154,9 +216,9 @@ func Run(images *Images, keys *RescueKeys, changes, quit <-chan struct{}, publis
 		}
 		if err == nil {
 			s, err = Inspect()
+			s.Streaming, s.Paused = current.Active, g.paused
 			if err == nil {
-				s.Streaming = current.Active
-				err = g.update(&s)
+				err = g.Update(&s)
 				if err == nil && current.Problem != "" && !g.paused {
 					err = errors.New(current.Problem)
 				}
@@ -172,13 +234,25 @@ func Run(images *Images, keys *RescueKeys, changes, quit <-chan struct{}, publis
 			s.Problem = err.Error()
 		}
 		publish(s)
+		if pending != nil {
+			pending <- err
+			pending = nil
+		}
 		select {
 		case <-g.emergency:
 			// 急救优先撤罩，显示器枚举失败也不影响恢复。
 			if g.engaged || len(g.windows) > 0 {
-				if err := g.rescue(); err != nil {
-					publish(Status{State: "error", Problem: err.Error()})
+				if err := g.SetProtection(false); err != nil {
+					publish(Status{State: "error", Problem: err.Error(), Streaming: current.Active, Paused: true})
 				}
+			}
+		case req := <-protection:
+			if !current.Active || exit {
+				req.Result <- errors.New("桌面串流已结束")
+			} else if err := g.SetProtection(req.Enabled); err != nil {
+				req.Result <- err
+			} else {
+				pending = req.Result
 			}
 		case current = <-next:
 		case <-changes:

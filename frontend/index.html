@@ -3,11 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>PICO互联隐私屏</title>
+  <title>PICOConnectProtector</title>
   <style>
     :root{font:14px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif;color:#192f32;background:#f3f6f6;--green:#087d71;--muted:#586c70}
     *{box-sizing:border-box}
-    body{margin:0;padding:22px;user-select:none}
+    body{margin:0;user-select:none}
+    main{height:calc(100vh - 36px);padding:10px 22px 22px;overflow:auto}
+    .caption{display:flex;align-items:center;height:36px;padding-left:15px;font-size:12px;app-region:drag;--wails-draggable:drag}
+    .caption img{width:17px;height:17px;margin-right:9px;pointer-events:none}
+    .caption nav{display:flex;margin-left:auto;height:100%;app-region:no-drag;--wails-draggable:no-drag}
+    .caption button{display:grid;place-items:center;width:46px;padding:0;border-radius:0;background:transparent;color:inherit;cursor:default}
+    .caption button:hover{background:#192f3212}
+    .caption button:last-child:hover{background:#c42b1c;color:white}
+    .caption button:focus-visible{outline:2px solid var(--green);outline-offset:-3px}
+    .caption svg{width:12px;height:12px;fill:none;stroke:currentColor;pointer-events:none}
+    #maximise[aria-label="还原"] .expand,#maximise[aria-label="最大化"] .restore{display:none}
     header,label,.row{display:flex;gap:14px;align-items:center}
     header{min-height:91px;padding:0 4px 16px}
     img{width:54px;height:54px}
@@ -45,7 +55,13 @@
     body[data-state=protected] h1{color:var(--green)}
     body[data-state=paused] h1{color:#965314}
     h2{font-size:14px;margin:0 2px 9px;display:flex;align-items:center;justify-content:space-between}
-    h2 span{font-weight:400;font-size:12px;color:var(--muted)}
+    #protection{margin-left:auto;flex:none;font-weight:600;padding:9px 14px}
+    body[data-state=paused] #protection{background:var(--green);color:white}
+    .display input{flex:none;margin:0}
+    .display.off .thumbnail{opacity:.45}
+    .display.off strong{color:var(--muted)}
+    #settingsError{color:#ac391c;margin-bottom:12px}
+    #settingsError:empty{display:none}
     #monitors{margin-bottom:16px}
     .display{display:flex;align-items:center;gap:12px;min-height:80px;padding:10px 0}
     .display+.display{border-top:1px solid #e9eeee}
@@ -54,8 +70,10 @@
     .description{flex:1;min-width:0}
     .description strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .description p{font-size:12px;margin-top:2px}
-    .actions{display:flex;align-items:center;gap:5px}
-    .actions[hidden]{display:none}
+    .choose{flex:none;width:108px;appearance:none;font-size:13px;color:var(--green);border:0;padding:8px 30px 8px 13px;background:#ecf6f4 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='m3 5 4 4 4-4' stroke='%23087d71' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E") right 11px center no-repeat}
+    .choose:hover{background-color:#d7eee9}
+    .choose:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+    .choose option{color:#192f32;background:white}
     button{font:inherit;font-size:13px;color:var(--green);background:#ecf6f4;border:0;padding:7px 11px;border-radius:7px;cursor:pointer}
     button:hover{background:#d7eee9}
     button.reset{background:transparent;color:var(--muted);padding-inline:5px}
@@ -64,17 +82,44 @@
     #feedback:empty{display:none}
     #feedback.bad,.description .bad{color:#ac391c}
     #monitors:empty{display:none}
-    @media(max-width:450px){.thumbnail{width:60px}.actions{flex-direction:column;gap:0}button{padding:5px 9px}}
+    @media(max-width:450px){.thumbnail{width:60px}button{padding:5px 9px}}
   </style>
   <script type="module" src="/wails/runtime.js"></script>
 </head>
 <body>
+  <div class="caption">
+    <img src="icon.png" alt="">PICOConnectProtector
+    <nav aria-label="窗口控制">
+      <button data-wml-window="Minimise" aria-label="最小化" title="最小化">
+        <svg viewBox="0 0 12 12"><path d="M1 6.5h10"/></svg>
+      </button>
+      <button id="maximise" data-wml-window="ToggleMaximise" aria-label="最大化" title="最大化">
+        <svg viewBox="0 0 12 12"><rect class="expand" x="1.5" y="1.5" width="9" height="9"/><path class="restore" d="M3.5 3.5v-2h7v7h-2M1.5 3.5h7v7h-7z"/></svg>
+      </button>
+      <button data-wml-window="Close" aria-label="关闭到托盘" title="关闭到托盘">
+        <svg viewBox="0 0 12 12"><path d="M1 1l10 10M11 1 1 11"/></svg>
+      </button>
+    </nav>
+  </div>
+  <main>
   <header aria-live="polite">
     <img src="icon.png" alt="">
     <div><h1 id="state">正在检测显示器</h1><p id="detail"></p></div>
+    <button id="protection" hidden></button>
   </header>
-  <h2>物理屏遮罩<span>图片保存在程序目录的 images 文件夹</span></h2>
+  <h2>物理屏遮罩</h2>
+  <template id="coverMenu">
+    <select class="choose">
+      <option value="" hidden disabled selected>更换图片</option>
+      <option value="local">本地图片</option>
+      <option value="black">纯黑</option>
+      <option value="evening.svg">日辉</option>
+      <option value="valley.svg">月影</option>
+      <option value="wallpaper">桌面壁纸</option>
+    </select>
+  </template>
   <section id="monitors"></section>
+  <p id="settingsError" role="alert"></p>
   <p id="feedback" role="status"></p>
   <input type="file" id="file" accept="image/*" hidden>
   <section>
@@ -90,6 +135,7 @@
   </section>
   <aside id="hint"></aside>
   <p id="problem" role="alert"></p>
+  </main>
   <dialog id="keyDialog" aria-labelledby="keyTitle">
     <form id="keyForm">
       <h2 id="keyTitle">修改急救组合键</h2>
@@ -109,8 +155,16 @@
   </dialog>
   <script type="module">
     const el = id => document.getElementById(id)
+    function showMaximise(maximised) {
+      const button=el("maximise")
+      button.title=maximised?"还原":"最大化"
+      button.setAttribute("aria-label",button.title)
+    }
+    window.wails.Events.On("common:WindowMaximise",()=>showMaximise(true))
+    window.wails.Events.On("common:WindowUnMaximise",()=>showMaximise(false))
+    window.wails.Window.IsMaximised().then(showMaximise)
     const boot = el("boot")
-    const call = (method,...args) => window.wails.Call.ByName("picoscreenprotector/frontend.Desktop."+method,...args)
+    const call = (method,...args) => window.wails.Call.ByName("picoconnectprotector/frontend.Desktop."+method,...args)
     const dialog=el("keyDialog"), form=el("keyForm")
     const selectors=[el("firstKey"),el("secondKey")]
     let rescue
@@ -157,22 +211,43 @@
         el("keyError").textContent="未保存 · "+e.message
       } finally {form.inert=false}
     }
+    const protection=el("protection")
+    async function toggle(control,method,...args) {
+      const msg=el("feedback")
+      msg.textContent=""
+      control.disabled=true
+      try {
+        await call(method,...args)
+      } catch(e) {
+        if(control.type==="checkbox") control.checked=!control.checked
+        msg.className="bad"
+        msg.textContent=e.message
+      } finally {control.disabled=false}
+    }
     function render(s) {
-      const normal = "PICO 开始桌面串流时自动遮盖物理屏。串流结束时先锁定 Windows，再撤下遮罩。"
       const screens=s.Monitors || []
+      const count=screens.filter(m=>m.Enabled).length
+      const normal="串流开始时自动遮盖已开启保护的屏幕。串流结束时先锁定 Windows，再撤下遮罩。"
+      const empty=screens.length?"打开显示器右侧的开关，选择要保护的屏幕。":"当前没有可保护的物理显示器。"
       const view = {
         starting: ["正在检测显示器", "", normal],
-        waiting: ["等待 PICO 串流", screens.length+" 块物理屏正在使用", normal],
-        protected: ["隐私保护中", "PICO 桌面串流中 · "+screens.length+" 块物理屏已遮盖", "结束串流或退出工具时会先锁屏，再撤下遮罩。急救恢复后，本次串流不再自动遮盖或锁屏。"],
-        paused: ["已恢复全部屏幕", "本次串流已暂停保护", "本次串流结束时不会锁屏。下次开始串流时自动启用隐私保护。"],
+        waiting: ["等待 PICO 串流", "已选择 "+count+" / "+screens.length+" 块屏幕", count?normal:empty],
+        protected: ["隐私保护中", "已遮盖 "+count+" / "+screens.length+" 块屏幕", "串流结束或退出工具时先锁屏，再撤下遮罩。关闭保护会立即恢复显示，不锁屏。"],
+        paused: ["已暂停保护", "PICO 桌面串流中", count?"暂停期间结束串流不会锁屏。下次串流自动开启保护。":empty],
+        inactive: ["未启用保护", "PICO 桌面串流中", empty],
         error: ["显示保护异常", "正在重试", s.Problem]
       }[s.State]
+      protection.hidden=!s.Streaming || (!count && s.State!=="error")
+      protection.textContent=s.Paused?"开启保护":"关闭保护"
+      protection.onclick=()=>toggle(protection,"SetProtection",s.Paused)
+      el("settingsError").textContent=s.SettingsError || ""
       document.body.dataset.state=s.State
       ;[el("state").textContent,el("detail").textContent,el("hint").textContent]=view
       el("monitors").replaceChildren(...screens.map(m=>{
         const row=document.createElement("div")
         row.className="display"
-        row.innerHTML='<div class="thumbnail"><div class="preview"></div></div><div class="description"><strong></strong><p></p></div><div class="actions"><button class="reset">纯黑</button><button class="choose"></button></div>'
+        row.classList.toggle("off",!m.Enabled)
+        row.innerHTML='<div class="thumbnail"><div class="preview"></div></div><div class="description"><strong></strong><p></p></div>'
         const preview=row.querySelector(".preview")
         preview.style.setProperty("--ratio",m.Width/m.Height)
         if(m.Preview) preview.style.backgroundImage="url("+m.Preview+")"
@@ -181,24 +256,32 @@
         const position=m.X===0&&m.Y===0?"主屏":m.X<0?"左侧":m.X>0?"右侧":m.Y<0?"上方":"下方"
         info.textContent=m.Problem || m.Width+" × "+m.Height+" · "+position
         info.classList.toggle("bad",!!m.Problem)
-        const reset=row.querySelector(".reset"),choose=row.querySelector(".choose")
-        row.querySelector(".actions").hidden=m.Shared
-        reset.hidden=!m.Preview&&!m.Problem
-        reset.onclick=()=>save(m,null)
-        choose.textContent=m.Preview?"更换图片":"选择图片"
-        choose.setAttribute("aria-label",m.Name+" "+choose.textContent)
-        choose.onclick=()=>{
+        if(m.Shared) return row
+        const choose=el("coverMenu").content.querySelector("select").cloneNode(true)
+        choose.setAttribute("aria-label",m.Name+" "+position+" · 更换图片")
+        choose.onchange=()=>{
+          const {value,text}=choose.selectedOptions[0]
+          choose.selectedIndex=0
+          if(value!=="local") return save(m,value,text)
           const input=el("file")
           input.value=""
-          input.onchange=()=>{if(input.files.length) save(m,input.files[0])}
+          input.onchange=()=>{if(input.files.length) save(m,input.files[0],text)}
           input.click()
         }
+        const enabled=document.createElement("input")
+        enabled.type="checkbox"
+        enabled.checked=m.Enabled
+        enabled.setAttribute("role","switch")
+        enabled.setAttribute("aria-label","保护"+m.Name+" "+position)
+        enabled.title="保护这块屏幕"
+        enabled.onchange=()=>toggle(enabled,"SetMonitorEnabled",m.ID,enabled.checked)
+        row.append(choose,enabled)
         return row
       }))
     }
-    async function rasterize(file) {
+    async function rasterize(source) {
       const image=new Image()
-      image.src=URL.createObjectURL(file)
+      image.src=source instanceof File?URL.createObjectURL(source):source
       try {
         await image.decode()
         const w=image.naturalWidth,h=image.naturalHeight
@@ -212,17 +295,18 @@
         const url=canvas.toDataURL("image/png")
         if(!url.startsWith("data:image/png;base64,")) throw new Error("无法转换图片")
         return url.split(",")[1]
-      } finally {URL.revokeObjectURL(image.src)}
+      } finally {if(source instanceof File) URL.revokeObjectURL(image.src)}
     }
-    async function save(m,file) {
+    async function save(m,source,label) {
       const msg=el("feedback")
       msg.className=""
       msg.textContent="正在保存…"
       const actions=el("monitors")
       actions.inert=true
       try {
-        await call("SetImage",m.ID,file?await rasterize(file):"")
-        msg.textContent=m.Name+(file?" 已保存图片":" 已恢复纯黑")
+        if(source==="wallpaper") source=await call("Wallpaper",m.ID)
+        await call("SetImage",m.ID,source==="black"?"":await rasterize(source))
+        msg.textContent=m.Name+" · 已保存"+label
       } catch(e) {
         msg.className="bad"
         msg.textContent="未保存 · "+(e.name==="EncodingError"?"无法解码这张图片":e.message)

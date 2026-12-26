@@ -12,9 +12,10 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/w32"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
-	"picoscreenprotector/internal/display"
+	"picoconnectprotector/internal/display"
 )
 
 func checkKeyboardRegistration(d *Desktop) error {
@@ -197,6 +198,191 @@ func TestRescueSettings(t *testing.T) {
 	}
 }
 
+// 只在隐藏的 WebView2 中操作，使用当前桌面的显示设备和独立图片目录。
+func TestCoverSettings(t *testing.T) {
+	if os.Getenv("PICO_TEST_COVERS") != "1" {
+		t.Skip("需单独运行并设置 Windows 图片壁纸")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED); err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CoUninitialize()
+	screens, err := w32.GetAllScreens()
+	if err != nil || len(screens) == 0 {
+		t.Fatal("无法枚举当前桌面", err)
+	}
+	screen := screens[0]
+	var device w32.DISPLAY_DEVICE
+	*(*uint32)(unsafe.Pointer(&device)) = uint32(unsafe.Sizeof(device))
+	enum := windows.NewLazySystemDLL("user32.dll").NewProc("EnumDisplayDevicesW")
+	if ok, _, _ := enum.Call(uintptr(unsafe.Pointer(&screen.SzDevice[0])), 0, uintptr(unsafe.Pointer(&device)), 1); ok == 0 {
+		t.Fatal("无法获取显示器设备路径")
+	}
+	m := display.Monitor{Name: screen.Name, ID: "123456789012345678901234", DevicePath: windows.UTF16ToString(device.DeviceID[:]),
+		Bounds: display.Bounds{X: -30000, Y: -30000, Width: 64, Height: 36}}
+	exe := filepath.Join(t.TempDir(), title+".exe")
+	d := &Desktop{images: display.NewImages(exe), keys: display.NewRescueKeys(exe), protection: make(chan display.ProtectionRequest)}
+	g := display.NewGuard(d.images, &d.keys)
+	s := display.Status{Streaming: true, Monitors: []display.Monitor{m}}
+	if err := g.SetProtection(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Update(&s); err != nil {
+		t.Fatal(err)
+	}
+	d.status.Store(&s)
+	d.app = application.New(application.Options{
+		Name: "CoverSettingsTest", Assets: application.AssetOptions{Handler: application.BundledAssetFileServer(assets)},
+		Services: []application.Service{application.NewService(d)},
+	})
+	opts := windowOptions()
+	opts.Width, opts.Height = 460, 410
+	d.createWindow(opts)
+	reply := make(chan string, 1)
+	d.app.Event.On("step", func(e *application.CustomEvent) { t.Log(e.Data) })
+	d.app.Event.On("checked", func(e *application.CustomEvent) { reply <- fmt.Sprint(e.Data) })
+	d.window.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
+		t.Log("窗口已就绪")
+		d.window.ExecJS(`(async()=>{
+			const $=id=>document.getElementById(id)
+			window.wails.Events.Emit("step",$("state").textContent)
+			const wait=async fn=>{
+				for(let i=0;i<250;i++){
+					if(fn()) return
+					await new Promise(resolve=>setTimeout(resolve,40))
+				}
+				throw Error($("feedback").textContent||$("problem").textContent||"等待设置超时")
+			}
+			await wait(()=>document.querySelector(".choose"))
+			const menu=document.querySelector(".choose")
+			const options=Array.from(menu.options).filter(o=>!o.hidden).map(o=>o.text)
+			if(options.join()!=="本地图片,纯黑,日辉,月影,桌面壁纸"||!document.querySelector(".display input").checked||document.documentElement.scrollWidth>innerWidth) throw Error("菜单或布局异常")
+			const file=$("file")
+			file.addEventListener("click",e=>e.preventDefault())
+			for(const name of ["本地图片","日辉","月影","桌面壁纸","纯黑"]){
+				window.wails.Events.Emit("step",name)
+				menu.value=Array.from(menu.options).find(o=>o.text===name).value
+				menu.dispatchEvent(new Event("change"))
+				if(name==="本地图片"){
+					const data=new DataTransfer()
+					data.items.add(new File([await (await fetch("icon.png")).blob()],"图标.png",{type:"image/png"}))
+					file.files=data.files
+					file.dispatchEvent(new Event("change"))
+				}
+				await wait(()=>!$("monitors").inert)
+				if(!$("feedback").textContent.includes("已保存"+name)) throw Error(name+" "+$("feedback").textContent)
+			}
+			for(const [action,state] of [["开启保护","protected"],["关闭保护","paused"]]){
+				window.wails.Events.Emit("step",action)
+				if($("protection").hidden||$("protection").textContent!==action) throw Error(action+" 不可用")
+				$("protection").click()
+				await wait(()=>!$("protection").disabled && document.body.dataset.state===state)
+			}
+			const toggle=document.querySelector(".display input")
+			toggle.click()
+			await wait(()=>!toggle.disabled)
+			window.wails.Events.Emit("checked",$("feedback").textContent||"ok")
+		})().catch(e=>window.wails.Events.Emit("checked",e.message))`)
+	})
+	d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		go func() {
+			defer d.app.Quit()
+			defer g.SetProtection(false)
+			for _, want := range []bool{true, false} {
+				select {
+				case req := <-d.protection:
+					if req.Enabled != want {
+						t.Error("保护切换顺序异常")
+					}
+					next := display.Status{Streaming: true, Monitors: []display.Monitor{m}}
+					err := g.SetProtection(req.Enabled)
+					if err == nil {
+						err = g.Update(&next)
+					}
+					if err != nil {
+						t.Error(err)
+					}
+					d.status.Store(&next)
+					d.app.Event.Emit("status", next)
+					req.Result <- err
+				case result := <-reply:
+					t.Error("保护切换未完成", result)
+					return
+				case <-time.After(45 * time.Second):
+					t.Error("遮罩设置超时")
+					return
+				}
+			}
+			select {
+			case result := <-reply:
+				if result != "ok" {
+					t.Error(result)
+					return
+				}
+			case <-time.After(12 * time.Second):
+				t.Error("未完成单屏设置")
+				return
+			}
+		}()
+	})
+	if err := d.app.Run(); err != nil {
+		t.Fatal(err)
+	}
+	loaded := display.Status{Monitors: []display.Monitor{m}}
+	display.NewImages(exe).Describe(&loaded)
+	if loaded.Monitors[0].Enabled || loaded.Monitors[0].Preview != "" {
+		t.Error("屏幕开关或纯黑设置未保存")
+	}
+}
+
+func TestWindowControls(t *testing.T) {
+	if os.Getenv("PICO_TEST_CAPTION") != "1" {
+		t.Skip("单独验证无边框窗口和 WML 控制按钮")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED); err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CoUninitialize()
+	d := &Desktop{keys: display.NewRescueKeys(filepath.Join(t.TempDir(), title+".exe"))}
+	d.app = application.New(application.Options{
+		Name: "WindowControlsTest", Assets: application.AssetOptions{Handler: application.BundledAssetFileServer(assets)},
+		Services: []application.Service{application.NewService(d)},
+	})
+	d.createWindow(windowOptions())
+	d.window.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
+		go func() {
+			defer d.app.Quit()
+			d.window.Show()
+			check := func(action string, changed func() bool) bool {
+				t.Log(action)
+				d.window.ExecJS(fmt.Sprintf(`document.querySelector('[data-wml-window="%s"]').click()`, action))
+				for range 100 {
+					time.Sleep(30 * time.Millisecond)
+					if changed() {
+						return true
+					}
+				}
+				t.Error("标题栏操作未生效", action)
+				return false
+			}
+			if !check("ToggleMaximise", d.window.IsMaximised) ||
+				!check("ToggleMaximise", func() bool { return !d.window.IsMaximised() }) ||
+				!check("Minimise", d.window.IsMinimised) {
+				return
+			}
+			d.window.UnMinimise()
+			check("Close", func() bool { return !d.window.IsVisible() })
+		}()
+	})
+	if err := d.app.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDesktop(t *testing.T) {
 	if os.Getenv("PICO_TEST_UI") != "1" {
 		t.Skip("仅在交互式桌面验证 WebView2")
@@ -212,11 +398,11 @@ func TestDesktop(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer run.Close()
-	if _, _, err = run.GetStringValue("PICOScreenProtector"); err != registry.ErrNotExist {
+	if _, _, err = run.GetStringValue(title); err != registry.ErrNotExist {
 		t.Skip("保留已有启动项")
 	}
 	d := newDesktop()
-	exe := filepath.Join(t.TempDir(), "PICOScreenProtector.exe")
+	exe := filepath.Join(t.TempDir(), title+".exe")
 	d.images = display.NewImages(exe)
 	s, err := display.Inspect()
 	if err != nil {
@@ -267,7 +453,9 @@ func TestDesktop(t *testing.T) {
 			  const input=document.getElementById("file")
 			  input.addEventListener("click",e=>e.preventDefault())
 			  for(let i=0;i<2;i++){
-			    document.querySelectorAll(".choose")[i].click()
+			    const menu=document.querySelectorAll(".choose")[i]
+			    menu.value="local"
+			    menu.dispatchEvent(new Event("change"))
 			    const data=new DataTransfer()
 			    const blob=i===0?await (await fetch("icon.png")).blob():new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="250" height="90"><rect width="250" height="90" fill="red"/></svg>'],{type:"image/svg+xml"})
 			    data.items.add(new File([blob],i===0?"图标.png":"红色.svg",{type:blob.type}))
@@ -281,7 +469,7 @@ func TestDesktop(t *testing.T) {
 			select {
 			case result := <-reply:
 				t.Log(result)
-				if !strings.Contains(result, "等待 PICO 串流|false|false|true|false||true") || strings.Count(result, "已保存图片") != 2 {
+				if !strings.Contains(result, "等待 PICO 串流|false|false|true|false||true") || strings.Count(result, "已保存本地图片") != 2 {
 					t.Error("WebView2 状态或自启开关异常")
 				}
 			case <-time.After(12 * time.Second):
@@ -299,16 +487,16 @@ func TestDesktop(t *testing.T) {
 			}
 			d.publish(loaded)
 			d.window.ExecJS(`(async()=>{
-			  const reset=()=>document.querySelectorAll(".reset")
-			  for(let i=0;i<50&&reset()[0].hidden;i++) await new Promise(resolve=>setTimeout(resolve,40))
-			  reset()[0].click()
+			  const menu=document.querySelector(".choose")
+			  menu.value="black"
+			  menu.dispatchEvent(new Event("change"))
 			  while(document.getElementById("monitors").inert) await new Promise(resolve=>setTimeout(resolve,40))
 			  window.wails.Events.Emit("checked",document.getElementById("feedback").textContent)
 			})()`)
 			select {
 			case result := <-reply:
 				t.Log(result)
-				if !strings.Contains(result, "已恢复纯黑") {
+				if !strings.Contains(result, "已保存纯黑") {
 					t.Error("重置失败")
 				}
 			case <-time.After(5 * time.Second):
@@ -341,7 +529,7 @@ func TestDesktop(t *testing.T) {
 	if err := d.app.Run(); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = run.GetStringValue("PICOScreenProtector"); err != registry.ErrNotExist {
+	if _, _, err = run.GetStringValue(title); err != registry.ErrNotExist {
 		t.Fatal("启动项未清理")
 	}
 }
