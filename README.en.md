@@ -6,7 +6,7 @@
   · <a href="https://github.com/MoeMion/PICOConnectProtector/releases/tag/v1.0.0">v1.0.0 release notes</a>
 </p>
 
-When you stream your desktop to [PICO Space Pro](https://www.picoxr.com/cn/products/pico-space-pro) through PICO Connect, the app automatically covers your laptop screen and external monitors.
+When you stream your desktop from the host PC to [PICO Space Pro](https://www.picoxr.com/cn/products/pico-space-pro) through PICO Connect, the app automatically covers the monitors you select.
 
 ![PICO Space Pro with two protected monitors](docs/space-pro.png)
 
