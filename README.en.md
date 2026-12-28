@@ -18,6 +18,12 @@ The app **locks Windows before removing the covers** when the last desktop strea
 2. Click **PICOConnectProtector** in the system tray. Use the switch next to each monitor to choose which screens to protect. The app remembers your choices.
 3. Start desktop streaming from your headset. For a PICO virtual display, select **Extend these displays** in Windows display settings.
 
+## Check for updates
+
+The app checks for the latest stable GitHub release at startup and once a day. Click the version number at the bottom left to check manually. When an update is available, click **新版本** (new version) to open its release page in your default browser. **GitHub** at the bottom right opens the project repository.
+
+If the GitHub API is unavailable, the app checks the release through `gh-proxy.com` and `gh-proxy.org`.
+
 ## Wake displays when streaming starts
 
 **串流时唤醒显示器** (wake displays when streaming starts) is off by default. Turn it on to wake sleeping monitors when streaming starts. If the desktop is unlocked, the app covers the selected monitors before waking them.

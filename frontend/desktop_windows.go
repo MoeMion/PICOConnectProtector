@@ -33,6 +33,7 @@ const (
 )
 
 type Desktop struct {
+	version       string
 	app           *application.App
 	window        *application.WebviewWindow
 	tray          *application.SystemTray
@@ -297,8 +298,9 @@ func newDesktop() *Desktop {
 	return d
 }
 
-func Run() {
+func Run(version string) {
 	d := newDesktop()
+	d.version = version
 	if err := d.migrateAutostart(); err != nil {
 		log.Printf("迁移旧版启动项失败 %v", err)
 	}

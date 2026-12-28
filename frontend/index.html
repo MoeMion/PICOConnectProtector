@@ -7,8 +7,22 @@
   <style>
     :root{font:14px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif;color:#192f32;background:#f3f6f6;--green:#087d71;--muted:#586c70}
     *{box-sizing:border-box}
-    body{margin:0;user-select:none}
-    main{height:calc(100vh - 36px);padding:10px 22px 22px;overflow:auto}
+    body{margin:0;user-select:none;height:100vh;display:grid;grid-template-rows:36px minmax(0,1fr) 42px}
+    main{padding:6px 22px 12px;overflow:auto}
+    .bottom{display:flex;gap:9px;align-items:center;border-top:1px solid #dce5e5;padding:0 24px;color:var(--muted);font-size:12px}
+    .bottom a,.bottom button{color:inherit;font:inherit;text-decoration:none;border-radius:5px}
+    .bottom a:focus-visible,.bottom button:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+    #version,#github{display:inline-flex;align-items:center;gap:6px;padding:5px 0;background:none}
+    #version{font-variant-numeric:tabular-nums}
+    #github{margin-left:auto;font-weight:600}
+    .bottom svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+    #version:hover,#github:hover{color:var(--green);text-decoration:underline}
+    #release{padding:2px 9px;color:white;background:var(--green);font-weight:600;border-radius:12px}
+    #release:hover{background:#06695f}
+    #updateStatus{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+    #version:disabled{cursor:progress}
+    @media(prefers-reduced-motion:no-preference){#version:disabled svg{animation:spin 1s linear infinite}}
+    @keyframes spin{to{transform:rotate(360deg)}}
     .caption{display:flex;align-items:center;height:36px;padding-left:15px;font-size:12px;app-region:drag;--wails-draggable:drag}
     .caption img{width:17px;height:17px;margin-right:9px;pointer-events:none}
     .caption nav{display:flex;margin-left:auto;height:100%;app-region:no-drag;--wails-draggable:no-drag}
@@ -19,7 +33,7 @@
     .caption svg{width:12px;height:12px;fill:none;stroke:currentColor;pointer-events:none}
     #maximise[aria-label="还原"] .expand,#maximise[aria-label="最大化"] .restore{display:none}
     header,label,.row{display:flex;gap:14px;align-items:center}
-    header{min-height:91px;padding:0 4px 16px}
+    header{min-height:82px;padding:0 4px 12px}
     img{width:54px;height:54px}
     h1{margin:0;font-size:21px;letter-spacing:.3px;font-weight:650}
     p{margin:4px 0 0;color:var(--muted);font-size:13px}
@@ -141,6 +155,15 @@
   <aside id="hint"></aside>
   <p id="problem" role="alert"></p>
   </main>
+  <footer class="bottom">
+    <button id="version" type="button" title="检查更新" disabled>
+      <span id="versionText"></span>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M14 6A6.2 6.2 0 0 0 3.2 4L2 6m0-4v4h4M2 10a6.2 6.2 0 0 0 10.8 2l1.2-2m0 4v-4h-4"/></svg>
+    </button>
+    <a id="release" hidden>新版本</a>
+    <span id="updateStatus" role="status"></span>
+    <a id="github">GitHub<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3H3v10h10v-3M8 8l6-6m-5 0h5v5"/></svg></a>
+  </footer>
   <dialog id="keyDialog" aria-labelledby="keyTitle">
     <form id="keyForm">
       <h2 id="keyTitle">修改急救组合键</h2>
@@ -170,6 +193,46 @@
     window.wails.Window.IsMaximised().then(showMaximise)
     const boot = el("boot")
     const call = (method,...args) => window.wails.Call.ByName("picoconnectprotector/frontend.Desktop."+method,...args)
+    const version=el("version"), release=el("release"), github=el("github")
+    let updateTimer
+    function updateStatus(message) {
+      clearTimeout(updateTimer)
+      el("updateStatus").textContent=message
+      if(message) updateTimer=setTimeout(()=>el("updateStatus").textContent="",4500)
+    }
+    for(const link of [github,release]) {
+      link.onclick=async event=>{
+        event.preventDefault()
+        if(!link.href) return
+        try {await window.wails.Browser.OpenURL(link.href)}
+        catch {updateStatus("无法打开浏览器")}
+      }
+    }
+    async function checkUpdates(manual=false) {
+      if(version.disabled) return
+      version.disabled=true
+      if(manual) updateStatus("正在检查…")
+      try {
+        const tag=await call("CheckForUpdates")
+        if(tag) {
+          release.href=github.href+"/releases/tag/"+encodeURIComponent(tag)
+          release.title="查看 "+tag+" 发布说明"
+        }
+        release.hidden=!tag
+        if(manual) updateStatus(tag?"":"已是最新版")
+      } catch {
+        if(manual) updateStatus("检查失败，请稍后重试")
+      } finally {version.disabled=false}
+    }
+    call("AppInfo").then(info=>{
+      github.href=info.GitHub
+      el("versionText").textContent=info.Version
+      version.setAttribute("aria-label",info.Version+"，检查更新")
+      version.disabled=false
+      version.onclick=()=>checkUpdates(true)
+      checkUpdates()
+      setInterval(checkUpdates,24*60*60*1000)
+    }).catch(()=>updateStatus("无法读取版本"))
     const dialog=el("keyDialog"), form=el("keyForm")
     const selectors=[el("firstKey"),el("secondKey")]
     let rescue
