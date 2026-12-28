@@ -33,6 +33,7 @@ type Status struct {
 	Monitors                      []Monitor
 	PICO                          []Bounds
 	remoteDisplayError            bool
+	preparing                     bool
 }
 
 func (s Status) ProtectionError() bool {

@@ -26,7 +26,7 @@ func clientLine(line []byte, since time.Time) bool {
 	if !ok || len(stamp) == 0 || stamp[0] != '[' {
 		return false
 	}
-	for _, prefix := range []string{stats, start, stop, "stop capture all, current streaming displays:", "hmd disconnect callback,", "receive json event, type: DesktopStreamingHmdEvent", "connect sdk is initialized", "initialized Windows notification identity"} {
+	for _, prefix := range []string{stats, start, stop, detect, request, "stop capture all, current streaming displays:", "hmd disconnect callback,", "receive json event, type: DesktopStreamingHmdEvent", "connect sdk is initialized", "initialized Windows notification identity"} {
 		if bytes.HasPrefix(body, []byte(prefix)) {
 			at, err := time.ParseInLocation("Jan-02-2006 15:04:05.000", string(stamp[1:]), time.Local)
 			return err == nil && !at.Before(since)

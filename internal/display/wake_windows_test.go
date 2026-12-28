@@ -52,6 +52,36 @@ func TestWakeSettings(t *testing.T) {
 	}
 }
 
+func TestWakeDuringDetection(t *testing.T) {
+	p := DisplayPower{known: true, off: true}
+	remote := Status{preparing: true, State: "error", remoteDisplayError: true}
+	if remote.ProtectionError() || !p.shouldWake(remote) {
+		t.Fatal("远程断开后空列表应允许检查唤醒，不应弹窗")
+	}
+	if p.shouldWake(Status{Streaming: true, State: "protected"}) {
+		t.Fatal("实际采集开始时重复唤醒")
+	}
+	p.shouldWake(Status{})
+	if p.shouldWake(Status{preparing: true, State: "error"}) {
+		t.Fatal("遮罩异常时不应唤醒")
+	}
+	g := NewGuard(NewImages(filepath.Join(t.TempDir(), "app.exe")), nil)
+	s := Status{preparing: true}
+	if err := g.Update(&s); err != nil || s.Streaming || s.State != "waiting" || g.engaged || !p.shouldWake(s) {
+		t.Fatal("提前唤醒不应触发锁屏", s, err)
+	}
+	p.shouldWake(Status{})
+	p.disabled = true
+	if p.shouldWake(remote) {
+		t.Fatal("关闭设置后仍提前唤醒")
+	}
+	p.disabled = false
+	p.wakeErr = windows.ERROR_ACCESS_DENIED
+	if p.shouldWake(remote) || !p.shouldWake(Status{Streaming: true, State: "protected"}) {
+		t.Fatal("预唤醒失败后应等到实际采集开始再试")
+	}
+}
+
 func TestWakeOncePerStream(t *testing.T) {
 	active := Status{Streaming: true, State: "protected"}
 	idle := Status{State: "waiting"}

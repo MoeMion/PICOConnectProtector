@@ -13,6 +13,55 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestWakeBeforeCapture(t *testing.T) {
+	now := time.Date(2026, 12, 28, 23, 47, 57, 828000000, time.Local)
+	line := func(offset time.Duration, event string) []byte {
+		return []byte(now.Add(offset).Format("[Jan-02-2006 15:04:05.000] [info]  ") + event)
+	}
+	empty := detect + `"{\"display_infos\":[]}"`
+	startRequest := request + `{"streaming_params":[{"display_id":"1"}]}`
+	var s session
+	for _, event := range []string{
+		"receive json event, type: StartDisplayDetectRequest, content: {}",
+		detect + `"{\"display_infos\":[{}]}"`,
+		detect + `"{\"display_infos\":null}"`,
+		detect + `"{}"`, detect + `"bad`, request + `{"streaming_params":[]}`,
+	} {
+		s.consume(line(0, event), now)
+		if s.active || !s.preparing.IsZero() {
+			t.Fatal("无效事件触发了唤醒", event)
+		}
+	}
+	s.consume(line(-6*time.Second, empty), now)
+	if !s.preparing.IsZero() {
+		t.Fatal("旧响应触发唤醒")
+	}
+	if !clientLine(line(0, empty), now) || !clientLine(line(0, startRequest), now) {
+		t.Fatal("无法识别轮换后的唤醒日志")
+	}
+	s.consume(line(0, empty), now)
+	if s.preparing.IsZero() || s.active {
+		t.Fatal("空列表应仅请求唤醒")
+	}
+	pending := s
+	pending.consume(line(time.Millisecond, "hmd disconnect callback, result_code: 0"), now)
+	if pending.active || !pending.preparing.IsZero() {
+		t.Fatal("断开后仍在准备")
+	}
+	s.settle(now.Add(5 * time.Second))
+	if s.active || !s.preparing.IsZero() {
+		t.Fatal("未采集时准备状态没有结束")
+	}
+	s.consume(line(6*time.Second, startRequest), now.Add(6*time.Second))
+	if s.active || s.preparing.IsZero() {
+		t.Fatal("未在采集请求时提前唤醒")
+	}
+	s.consume(line(6*time.Second, start+"[1]"), now.Add(6*time.Second))
+	if !s.active || !s.preparing.IsZero() {
+		t.Fatal("采集确认后未切换到串流")
+	}
+}
+
 func TestCaptureChanges(t *testing.T) {
 	var s session
 	now := time.Date(2025, 1, 15, 10, 11, 32, 600000000, time.Local)

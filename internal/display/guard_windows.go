@@ -181,7 +181,7 @@ type ProtectionRequest struct {
 	Result  chan error
 }
 
-func Run(images *Images, keys *RescueKeys, changes, quit <-chan struct{}, protection <-chan ProtectionRequest, publish func(Status)) {
+func Run(images *Images, keys *RescueKeys, power *DisplayPower, changes, quit <-chan struct{}, protection <-chan ProtectionRequest, publish func(Status)) {
 	stop := make(chan struct{})
 	defer close(stop)
 	g := NewGuard(images, keys)
@@ -217,13 +217,13 @@ func Run(images *Images, keys *RescueKeys, changes, quit <-chan struct{}, protec
 		}
 		if err == nil {
 			s, err = Inspect()
-			s.Streaming, s.Paused = current.Active, g.paused
+			s.Streaming, s.Paused, s.preparing = current.Active, g.paused, current.Preparing
 			if err == nil {
 				err = g.Update(&s)
 				if err == nil && current.Problem != "" && !g.paused {
 					err = errors.New(current.Problem)
 				}
-			} else if s.Streaming && errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			} else if (s.Streaming || s.preparing) && errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 				// 仅过滤非控制台会话的显示枚举权限错误。遮罩和急救键失败仍需告警。
 				var session uint32
 				s.remoteDisplayError = windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &session) == nil &&
@@ -239,6 +239,7 @@ func Run(images *Images, keys *RescueKeys, changes, quit <-chan struct{}, protec
 			s.State = "error"
 			s.Problem = err.Error()
 		}
+		power.Apply(&s)
 		publish(s)
 		if pending != nil {
 			pending <- err

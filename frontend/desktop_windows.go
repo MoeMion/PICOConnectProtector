@@ -292,10 +292,7 @@ func Run() {
 	d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		go func() {
 			application.InvokeSync(func() { d.power.Start(uintptr(d.window.NativeWindow())) })
-			display.Run(d.images, &d.keys, d.changes, d.quit, d.protection, func(s display.Status) {
-				d.power.Apply(&s)
-				d.publish(s)
-			})
+			display.Run(d.images, &d.keys, d.power, d.changes, d.quit, d.protection, d.publish)
 			if err := d.power.Stop(); err != nil {
 				log.Print(err)
 			}

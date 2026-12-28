@@ -15,8 +15,9 @@ import (
 )
 
 type State struct {
-	Active  bool
-	Problem string
+	Active    bool
+	Preparing bool
+	Problem   string
 }
 
 type tail struct {
@@ -152,11 +153,11 @@ func (c *client) watch(stop <-chan struct{}, out chan<- State) {
 	}
 	publish := func(problem string) {
 		// 同一批记录可能同时包含断开和重连，必须先结束上一轮保护或急救暂停。
-		if previous.Active && s.active && s.ended.After(ended) {
+		if (previous.Active || previous.Preparing) && (s.active || !s.preparing.IsZero()) && s.ended.After(ended) {
 			send(State{})
 		}
 		ended = s.ended
-		send(State{s.active, problem})
+		send(State{Active: s.active, Preparing: !s.preparing.IsZero(), Problem: problem})
 	}
 	retry := 500 * time.Millisecond
 	for {
