@@ -37,6 +37,7 @@ type Desktop struct {
 	tray          *application.SystemTray
 	status        atomic.Pointer[display.Status]
 	images        *display.Images
+	power         *display.DisplayPower
 	keys          display.RescueKeys
 	changes, quit chan struct{}
 	protection    chan display.ProtectionRequest
@@ -164,6 +165,14 @@ func (d *Desktop) SetAutostart(enable bool) error {
 	return d.app.Autostart.Disable()
 }
 
+func (d *Desktop) SetWakeOnStream(enabled bool) error {
+	if err := d.power.SetEnabled(enabled); err != nil {
+		return err
+	}
+	d.refresh()
+	return nil
+}
+
 func (d *Desktop) position(s display.Status) {
 	if s.Streaming && len(s.PICO) > 0 && !s.Paused {
 		p := s.PICO[0]
@@ -203,7 +212,7 @@ func (d *Desktop) publish(s display.Status) {
 
 func windowOptions() application.WebviewWindowOptions {
 	return application.WebviewWindowOptions{
-		Title: title, URL: "/", Width: 514, Height: 600, MinWidth: 460, MinHeight: 410,
+		Title: title, URL: "/", Width: 514, Height: 668, MinWidth: 460, MinHeight: 410,
 		Hidden: true, Frameless: true,
 		MinimiseButtonState: application.ButtonEnabled,
 		MaximiseButtonState: application.ButtonEnabled,
@@ -228,6 +237,7 @@ func newDesktop() *Desktop {
 	}
 	d := &Desktop{
 		images: display.NewImages(exe), keys: display.NewRescueKeys(exe),
+		power:   display.NewDisplayPower(exe),
 		changes: make(chan struct{}, 1), quit: make(chan struct{}, 1),
 		protection: make(chan display.ProtectionRequest), stopped: make(chan struct{}),
 	}
@@ -247,6 +257,9 @@ func newDesktop() *Desktop {
 			DisableQuitOnLastWindowClosed: true,
 			WndProcInterceptor: func(hwnd uintptr, msg uint32, wp, lp uintptr) (uintptr, bool) {
 				d.keys.Handle(hwnd, msg, wp, lp)
+				if msg == w32.WM_POWERBROADCAST && wp == w32.PBT_POWERSETTINGCHANGE {
+					d.power.Handle(lp)
+				}
 				switch msg {
 				case 0x007e, 0x0219, 0x0218: // WM_DISPLAYCHANGE、WM_DEVICECHANGE、WM_POWERBROADCAST
 					d.refresh()
@@ -278,7 +291,14 @@ func Run() {
 	}
 	d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		go func() {
-			display.Run(d.images, &d.keys, d.changes, d.quit, d.protection, d.publish)
+			application.InvokeSync(func() { d.power.Start(uintptr(d.window.NativeWindow())) })
+			display.Run(d.images, &d.keys, d.changes, d.quit, d.protection, func(s display.Status) {
+				d.power.Apply(&s)
+				d.publish(s)
+			})
+			if err := d.power.Stop(); err != nil {
+				log.Print(err)
+			}
 			close(d.stopped)
 			d.app.Quit()
 		}()

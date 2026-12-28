@@ -122,7 +122,10 @@ func TestRescueSettings(t *testing.T) {
 	}
 	defer windows.CoUninitialize()
 	exe := filepath.Join(t.TempDir(), "工具.exe")
-	d := &Desktop{keys: display.NewRescueKeys(exe)}
+	d := &Desktop{keys: display.NewRescueKeys(exe), power: display.NewDisplayPower(exe), changes: make(chan struct{}, 1)}
+	initial := display.Status{State: "waiting"}
+	d.power.Apply(&initial)
+	d.status.Store(&initial)
 	d.app = application.New(application.Options{
 		Name:     "PICORescueTest",
 		Assets:   application.AssetOptions{Handler: application.BundledAssetFileServer(assets)},
@@ -142,6 +145,12 @@ func TestRescueSettings(t *testing.T) {
 				throw Error($("keyWarning").textContent||$("keyError").textContent||"未完成设置")
 			}
 			await wait(()=>!$("editKeys").disabled)
+			const wake=$("wake")
+			await wait(()=>!wake.disabled)
+			if(!wake.checked || wake.parentElement.scrollWidth>wake.parentElement.clientWidth) throw Error("唤醒开关初始状态或布局异常")
+			wake.click()
+			await wait(()=>!wake.disabled)
+			if(wake.checked || $("feedback").textContent) throw Error("关闭显示器唤醒失败")
 			const keys=()=>$("keyPair").textContent
 			if(keys()!=="左 Ctrl+右 Ctrl") throw Error(keys())
 			$("editKeys").click()
@@ -191,6 +200,11 @@ func TestRescueSettings(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(exe), "rescue.json")); err != nil {
 		t.Fatal(err)
+	}
+	var saved display.Status
+	display.NewDisplayPower(exe).Apply(&saved)
+	if saved.WakeOnStream || saved.WakeProblem != "" || len(d.changes) == 0 {
+		t.Fatal("界面未保存并刷新唤醒设置", saved)
 	}
 	reopened := display.NewRescueKeys(exe)
 	if s := reopened.Settings(); s.Keys != s.Default || s.Problem != "" {

@@ -27,6 +27,8 @@ type Monitor struct {
 
 type Status struct {
 	State, Problem, SettingsError string
+	WakeOnStream                  bool
+	WakeProblem                   string
 	Streaming, Paused             bool
 	Monitors                      []Monitor
 	PICO                          []Bounds

@@ -18,6 +18,10 @@ The app **locks Windows before removing the covers** when the last desktop strea
 2. Click **PICOConnectProtector** in the system tray. Use the switch next to each monitor to choose which screens to protect. The app remembers your choices.
 3. Start desktop streaming from your headset. For a PICO virtual display, select **Extend these displays** in Windows display settings.
 
+## Wake displays when streaming starts
+
+**串流时唤醒显示器** (wake displays when streaming starts) is on by default. If all displays are asleep when desktop streaming starts, the app covers your selected monitors first, then wakes the displays. It does this only once per stream. You can turn it off in Settings.
+
 ## Choose an image for each monitor
 
 Open **更换图片** (change image) and choose **本地图片** (local image), **纯黑** (black), **日辉** (Sunlight), **月影** (Moonlight), or **桌面壁纸** (the monitor’s current Windows wallpaper). The app saves a copy in the `images` folder beside the executable and stretches the image to fill that screen.

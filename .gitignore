@@ -10,6 +10,7 @@
 # Local settings and user-selected images
 /images/
 /rescue.json
+/wake.json
 /.env*
 
 # Keep only build inputs and published README illustrations
