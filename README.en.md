@@ -20,7 +20,9 @@ The app **locks Windows before removing the covers** when the last desktop strea
 
 ## Wake displays when streaming starts
 
-**串流时唤醒显示器** (wake displays when streaming starts) is on by default. If all displays are asleep when desktop streaming starts, the app covers your selected monitors first, then wakes the displays. It does this only once per stream. You can turn it off in Settings.
+**串流时唤醒显示器** (wake displays when streaming starts) is on by default. You can turn it off in Settings. The app checks the power state of the host PC’s physical displays. When the desktop is unlocked, it covers the selected monitors before waking the displays. When Windows is locked, it can wake the displays as PICO Connect prepares to capture the desktop.
+
+If the headset cannot find the physical monitors after Remote Desktop disconnects, check the session ID of `PICO Connect.Remote Control.exe` in Task Manager’s **Details** tab. This capture process needs to run in the physical console session.
 
 ## Choose an image for each monitor
 
