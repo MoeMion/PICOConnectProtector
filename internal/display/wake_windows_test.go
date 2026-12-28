@@ -18,11 +18,11 @@ func TestWakeSettings(t *testing.T) {
 	p := NewDisplayPower(exe)
 	var s Status
 	p.Apply(&s)
-	if !s.WakeOnStream || s.WakeProblem != "" {
+	if s.WakeOnStream || s.WakeProblem != "" {
 		t.Fatal(s)
 	}
 	for _, enabled := range []bool{false, true} {
-		if err := p.SetEnabled(enabled); err != nil {
+		if err := p.saveSetting(wakeSetting{Enabled: enabled}); err != nil {
 			t.Fatal(err)
 		}
 		p = NewDisplayPower(exe)
@@ -39,15 +39,16 @@ func TestWakeSettings(t *testing.T) {
 	if s.WakeOnStream || s.WakeProblem == "" {
 		t.Fatal("无效设置未提示")
 	}
-	if err := p.SetEnabled(true); err != nil {
+	if err := p.saveSetting(wakeSetting{Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
+	p = NewDisplayPower(exe)
 	p.Apply(&s)
 	if !s.WakeOnStream || s.WakeProblem != "" {
 		t.Fatal(s)
 	}
 	missing := NewDisplayPower(filepath.Join(t.TempDir(), "missing", "app.exe"))
-	if err := missing.SetEnabled(false); err == nil || missing.disabled {
+	if err := missing.SetEnabled(0, true); err == nil || !missing.disabled {
 		t.Fatal("写入失败时改变了设置")
 	}
 }
@@ -153,6 +154,12 @@ func TestWindowsDisplayPower(t *testing.T) {
 	}
 	exe := filepath.Join(t.TempDir(), "app.exe")
 	p := NewDisplayPower(exe)
+	if mode == "wake" {
+		if err := p.saveSetting(wakeSetting{Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+		p = NewDisplayPower(exe)
+	}
 	changes := make(chan bool, 16)
 	app := application.New(application.Options{
 		Name: "PICOEnergyTest",

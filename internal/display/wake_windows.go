@@ -10,6 +10,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"picoconnectprotector/internal/stream"
 )
 
 var (
@@ -22,6 +23,9 @@ var (
 // 监听实体控制台。远程桌面的亮灭与物理显示器可能不同步。
 type DisplayPower struct {
 	mu                              sync.Mutex
+	changing                        sync.Mutex
+	managed                         bool
+	recoveryErr                     error
 	path                            string
 	notification                    uintptr
 	disabled, known, off            bool
@@ -30,32 +34,102 @@ type DisplayPower struct {
 }
 
 func NewDisplayPower(exe string) *DisplayPower {
-	p := &DisplayPower{path: filepath.Join(filepath.Dir(exe), "wake.json")}
+	p := &DisplayPower{disabled: true}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		p.settingsErr = err
+		return p
+	}
+	p.path = filepath.Join(filepath.Dir(exe), "wake-"+user.User.Sid.String()+".json")
 	data, err := os.ReadFile(p.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return p
 	}
-	var enabled *bool
-	if err != nil || json.Unmarshal(data, &enabled) != nil || enabled == nil {
+	var setting *wakeSetting
+	if err != nil || json.Unmarshal(data, &setting) != nil || setting == nil {
 		p.settingsErr = errors.New("无法读取唤醒设置，请重新保存")
-		p.disabled = true
 		return p
 	}
-	p.disabled = !*enabled
+	if setting.Managed {
+		ok, err := stream.HasServiceAccess()
+		if err != nil || !ok {
+			p.settingsErr = err
+			return p
+		}
+	}
+	p.disabled, p.managed = !setting.Enabled, setting.Managed
 	return p
 }
 
-func (p *DisplayPower) SetEnabled(enabled bool) error {
+type wakeSetting struct {
+	Enabled bool
+	Managed bool
+}
+
+func (p *DisplayPower) Enabled() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	data, err := json.Marshal(enabled)
+	return !p.disabled
+}
+
+func (p *DisplayPower) RecoveryError(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.recoveryErr = err
+}
+
+func (p *DisplayPower) SetEnabled(hwnd uintptr, enabled bool) error {
+	p.changing.Lock()
+	defer p.changing.Unlock()
+	if p.Enabled() == enabled {
+		return nil
+	}
+	if windows.GetCurrentProcessToken().IsElevated() {
+		return errors.New("请以普通用户身份运行隐私屏")
+	}
+	setting := wakeSetting{Enabled: enabled}
+	var saveErr error
+	if enabled {
+		access, err := stream.HasServiceAccess()
+		if err != nil {
+			return err
+		}
+		setting.Managed = !access
+		// 先保存权限归属。中途退出时由下次启动核实授权是否成功。
+		if err := p.saveSetting(setting); err != nil {
+			return err
+		}
+		if setting.Managed {
+			if err := stream.RequestAccess(hwnd, true); err != nil {
+				return errors.Join(err, p.saveSetting(wakeSetting{}))
+			}
+		}
+	} else {
+		if p.managed {
+			if err := stream.RequestAccess(hwnd, false); err != nil {
+				return err
+			}
+		}
+		// 撤权成功后开关立即关闭。若写入失败，启动时也会按实际权限保持关闭。
+		saveErr = p.saveSetting(setting)
+		if saveErr != nil && !p.managed {
+			return saveErr
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.disabled, p.managed, p.settingsErr, p.recoveryErr = !setting.Enabled, setting.Managed, saveErr, nil
+	return nil
+}
+
+func (p *DisplayPower) saveSetting(setting wakeSetting) error {
+	data, err := json.Marshal(setting)
 	if err != nil {
 		return err
 	}
 	if err := saveFile(p.path, data); err != nil {
 		return fmt.Errorf("无法保存唤醒设置 %w", err)
 	}
-	p.disabled, p.settingsErr = !enabled, nil
 	return nil
 }
 
@@ -71,6 +145,8 @@ func (p *DisplayPower) Start(hwnd uintptr) {
 }
 
 func (p *DisplayPower) Stop() error {
+	p.changing.Lock()
+	defer p.changing.Unlock()
 	if p.notification != 0 {
 		if ok, _, err := unregisterPower.Call(p.notification); ok == 0 {
 			return fmt.Errorf("无法注销显示器电源通知 %w", err)
@@ -131,23 +207,8 @@ func requestWake(s Status) (bool, error) {
 		if !s.remoteDisplayError {
 			return false, nil
 		}
-		var sessions *windows.WTS_SESSION_INFO
-		var n uint32
-		if err := windows.WTSEnumerateSessions(0, 0, 1, &sessions, &n); err != nil {
+		if available, err := stream.ConsoleAvailable(self, console); !available {
 			return false, err
-		}
-		defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(sessions)))
-		var disconnected, available bool
-		for _, s := range unsafe.Slice(sessions, n) {
-			if s.SessionID == self {
-				disconnected = s.State == windows.WTSDisconnected
-			}
-			if s.SessionID == console {
-				available = s.State == windows.WTSConnected
-			}
-		}
-		if !disconnected || !available {
-			return false, nil
 		}
 	} else if s.remoteDisplayError {
 		return false, nil
@@ -157,11 +218,26 @@ func requestWake(s Status) (bool, error) {
 			return false, err
 		}
 	}
+	err := wakeDisplays()
+	return err == nil, err
+}
+
+// 物理控制台可能在首次采集重试结束后才退出待机。断开远程桌面时提前请求一次。
+func (p *DisplayPower) WakeConsole() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.disabled || !p.known || !p.off {
+		return nil
+	}
+	return wakeDisplays()
+}
+
+func wakeDisplays() error {
 	// ES_DISPLAY_REQUIRED 只重置一次显示器空闲计时器。
 	if ok, _, err := setExecutionState.Call(2); ok == 0 {
-		return false, fmt.Errorf("无法唤醒显示器 %w", err)
+		return fmt.Errorf("无法唤醒显示器 %w", err)
 	}
-	return true, nil
+	return nil
 }
 
 func (p *DisplayPower) Apply(s *Status) {
@@ -176,7 +252,7 @@ func (p *DisplayPower) Apply(s *Status) {
 			p.handled = true
 		}
 	}
-	if err := errors.Join(p.settingsErr, p.listenErr, p.wakeErr); err != nil {
+	if err := errors.Join(p.settingsErr, p.listenErr, p.wakeErr, p.recoveryErr); err != nil {
 		s.WakeProblem = err.Error()
 	}
 }

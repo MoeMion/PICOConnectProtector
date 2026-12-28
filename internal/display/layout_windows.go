@@ -40,6 +40,10 @@ func (s Status) ProtectionError() bool {
 	return s.Streaming && !s.Paused && s.State == "error" && !s.remoteDisplayError
 }
 
+func (s Status) Busy() bool {
+	return s.Streaming || s.preparing || s.State == "starting"
+}
+
 func classify(adapter, device, name string, tech uint32) kind {
 	adapter = strings.ToUpper(adapter)
 	if strings.HasPrefix(adapter, "\\\\?\\SWD#PICOVIRTUALDISPLAYDRIVER#") &&

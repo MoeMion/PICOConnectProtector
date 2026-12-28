@@ -218,7 +218,12 @@
     }
     const protection=el("protection")
     const wake=el("wake")
-    wake.onchange=()=>toggle(wake,"SetWakeOnStream",wake.checked)
+    let savingWake=false
+    wake.onchange=async()=>{
+      savingWake=true
+      try {await toggle(wake,"SetWakeOnStream",wake.checked)}
+      finally {savingWake=false}
+    }
     async function toggle(control,method,...args) {
       const msg=el("feedback")
       msg.textContent=""
@@ -248,7 +253,7 @@
       protection.textContent=s.Paused?"开启保护":"关闭保护"
       protection.onclick=()=>toggle(protection,"SetProtection",s.Paused)
       el("settingsError").textContent=s.SettingsError || ""
-      if(s.State!=="starting"){
+      if(s.State!=="starting"&&!savingWake){
         wake.checked=s.WakeOnStream
         wake.disabled=false
       }

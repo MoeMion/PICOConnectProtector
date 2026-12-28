@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"errors"
@@ -47,6 +48,7 @@ func (c *client) isClientLog(path string) (bool, error) {
 	}
 	const sample = 8192
 	var buf [sample]byte
+	var previous, recent bool
 	for _, offset := range []int64{max(0, info.Size()-sample), 0} {
 		n, err := file.file.ReadAt(buf[:], offset)
 		if err != nil && err != io.EOF {
@@ -56,9 +58,33 @@ func (c *client) isClientLog(path string) (bool, error) {
 			if clientLine(line, c.since) {
 				return true, nil
 			}
+			if offset == 0 {
+				previous = previous || clientLine(line, time.Time{})
+			} else if !recent && len(line) > 1 && line[0] == '[' {
+				if stamp, _, ok := bytes.Cut(line[1:], []byte("] [info]  ")); ok {
+					at, err := time.ParseInLocation("Jan-02-2006 15:04:05.000", string(stamp), time.Local)
+					recent = err == nil && !at.Before(c.since)
+				}
+			}
 		}
 		if offset == 0 {
 			break
+		}
+	}
+	// 重启时 PICO 会续写旧日志。只对已识别且本次启动后仍有写入的文件查找中段标记。
+	if previous && recent {
+		reader := bufio.NewReader(io.NewSectionReader(file.file, 0, info.Size()))
+		for {
+			line, err := reader.ReadSlice('\n')
+			if clientLine(line, c.since) {
+				return true, nil
+			}
+			if err == io.EOF {
+				break
+			}
+			if err != nil && err != bufio.ErrBufferFull {
+				return false, err
+			}
 		}
 	}
 	return false, nil

@@ -265,6 +265,24 @@ func TestRotationAndReconnect(t *testing.T) {
 	expect(true)
 }
 
+func TestReusedLog(t *testing.T) {
+	now := time.Now().Truncate(time.Millisecond)
+	c := client{since: now}
+	old := now.Add(-time.Hour).Format("[Jan-02-2006 15:04:05.000] [info]  ")
+	current := now.Format("[Jan-02-2006 15:04:05.000] [info]  ")
+	path := filepath.Join(t.TempDir(), "reused.log")
+	head := old + "connect sdk is initialized\n" + strings.Repeat(old+"network changed\n", 200)
+	tail := strings.Repeat(current+"network changed\n", 200)
+	for _, stamp := range []string{old, current} {
+		if err := os.WriteFile(path, []byte(head+stamp+"connect sdk is initialized\n"+tail), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := c.isClientLog(path); err != nil || ok != (stamp == current) {
+			t.Fatal("续写日志识别错误", ok, err)
+		}
+	}
+}
+
 func TestLocationHints(t *testing.T) {
 	path := "D:\\新目录, test\\任意名称.exe"
 	for _, icon := range []string{path, "\"" + path + "\",-1", path + ",0"} {

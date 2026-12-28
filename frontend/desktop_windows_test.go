@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"picoconnectprotector/internal/display"
+	"picoconnectprotector/internal/stream"
 )
 
 func checkKeyboardRegistration(d *Desktop) error {
@@ -110,6 +111,75 @@ func TestPhysicalRescue(t *testing.T) {
 	}
 }
 
+// 与已部署的托盘实例同时运行。观察真实断开消息，保持测试窗口的恢复开关关闭。
+func TestRemoteDisconnect(t *testing.T) {
+	if os.Getenv("PICO_TEST_RDP") != "1" {
+		t.Skip("需要手动断开远程桌面")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED); err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CoUninitialize()
+	var own uint32
+	if err := windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &own); err != nil {
+		t.Fatal(err)
+	}
+	d := &Desktop{power: display.NewDisplayPower(filepath.Join(t.TempDir(), "observer.exe"))}
+	disconnected := make(chan struct{}, 1)
+	d.app = application.New(application.Options{Name: "PICOConnectionTest", Windows: application.WindowsOptions{
+		WndProcInterceptor: func(hwnd uintptr, msg uint32, wp, lp uintptr) (uintptr, bool) {
+			if msg == 0x02b1 {
+				d.recovery.Handle(hwnd, wp, lp)
+				if wp == windows.WTS_REMOTE_DISCONNECT && lp == uintptr(own) {
+					select {
+					case disconnected <- struct{}{}:
+					default:
+					}
+				}
+			}
+			return 0, false
+		},
+	}})
+	d.window = d.app.Window.NewWithOptions(application.WebviewWindowOptions{Hidden: true, HTML: "<p>WTS</p>"})
+	d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		go func() {
+			defer d.app.Quit()
+			if err := application.InvokeSyncWithError(func() error {
+				return d.recovery.Start(uintptr(d.window.NativeWindow()), d.power.Enabled, func() bool { return d.Status().Busy() }, d.power.WakeConsole, func(err error) { t.Error("开关关闭时触发恢复", err) })
+			}); err != nil {
+				t.Error(err)
+				return
+			}
+			defer func() {
+				if err := application.InvokeSyncWithError(d.recovery.Stop); err != nil {
+					t.Error(err)
+				}
+				d.recovery.Wait()
+			}()
+			t.Log("已注册 Windows 远程会话通知")
+			select {
+			case <-disconnected:
+				t.Logf("已收到会话 %d 的断开事件", own)
+			case <-time.After(4 * time.Minute):
+				t.Error("等待远程断开超时")
+				return
+			}
+			time.Sleep(3 * time.Second)
+			console := windows.WTSGetActiveConsoleSessionId()
+			ok, err := stream.ConsoleAvailable(own, console)
+			if !ok || err != nil || d.window.IsVisible() {
+				t.Errorf("控制台状态或静默窗口异常 %v %v", ok, err)
+			}
+			t.Logf("物理控制台 %d，可用 %v", console, ok)
+		}()
+	})
+	if err := d.app.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // 使用独立隐藏窗口和配置目录，允许托盘实例继续运行。
 func TestRescueSettings(t *testing.T) {
 	if os.Getenv("PICO_TEST_SHORTCUT") != "1" {
@@ -147,10 +217,7 @@ func TestRescueSettings(t *testing.T) {
 			await wait(()=>!$("editKeys").disabled)
 			const wake=$("wake")
 			await wait(()=>!wake.disabled)
-			if(!wake.checked || wake.parentElement.scrollWidth>wake.parentElement.clientWidth) throw Error("唤醒开关初始状态或布局异常")
-			wake.click()
-			await wait(()=>!wake.disabled)
-			if(wake.checked || $("feedback").textContent) throw Error("关闭显示器唤醒失败")
+			if(wake.checked || wake.parentElement.scrollWidth>wake.parentElement.clientWidth) throw Error("唤醒开关初始状态或布局异常")
 			const keys=()=>$("keyPair").textContent
 			if(keys()!=="左 Ctrl+右 Ctrl") throw Error(keys())
 			$("editKeys").click()
@@ -203,8 +270,8 @@ func TestRescueSettings(t *testing.T) {
 	}
 	var saved display.Status
 	display.NewDisplayPower(exe).Apply(&saved)
-	if saved.WakeOnStream || saved.WakeProblem != "" || len(d.changes) == 0 {
-		t.Fatal("界面未保存并刷新唤醒设置", saved)
+	if saved.WakeOnStream || saved.WakeProblem != "" {
+		t.Fatal("唤醒默认开启或存在异常", saved)
 	}
 	reopened := display.NewRescueKeys(exe)
 	if s := reopened.Settings(); s.Keys != s.Default || s.Problem != "" {

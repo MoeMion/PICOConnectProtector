@@ -17,6 +17,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/w32"
 	"golang.org/x/sys/windows/registry"
 	"picoconnectprotector/internal/display"
+	"picoconnectprotector/internal/stream"
 )
 
 //go:embed index.html icon.png evening.svg valley.svg
@@ -38,6 +39,7 @@ type Desktop struct {
 	status        atomic.Pointer[display.Status]
 	images        *display.Images
 	power         *display.DisplayPower
+	recovery      stream.Recovery
 	keys          display.RescueKeys
 	changes, quit chan struct{}
 	protection    chan display.ProtectionRequest
@@ -52,6 +54,11 @@ func (d *Desktop) Status() display.Status {
 }
 
 func (d *Desktop) Autostart() (bool, error) { return d.app.Autostart.IsEnabled() }
+
+func (d *Desktop) reportRecovery(err error) {
+	d.power.RecoveryError(err)
+	d.refresh()
+}
 
 // 只迁移与本程序位于同一目录的旧版启动项。
 func (d *Desktop) migrateAutostart() error {
@@ -166,7 +173,8 @@ func (d *Desktop) SetAutostart(enable bool) error {
 }
 
 func (d *Desktop) SetWakeOnStream(enabled bool) error {
-	if err := d.power.SetEnabled(enabled); err != nil {
+	hwnd := application.InvokeSyncWithResult(func() uintptr { return uintptr(d.window.NativeWindow()) })
+	if err := d.power.SetEnabled(hwnd, enabled); err != nil {
 		return err
 	}
 	d.refresh()
@@ -200,6 +208,9 @@ func (d *Desktop) publish(s display.Status) {
 		return
 	}
 	d.status.Store(&s)
+	if prev.Busy() && !s.Busy() {
+		d.recovery.Idle()
+	}
 	label := map[string]string{"waiting": "等待 PICO 串流", "protected": "隐私保护中", "paused": "已暂停保护", "inactive": "未启用屏幕保护", "error": "保护异常"}
 	d.tray.SetTooltip(title + " · " + label[s.State])
 	d.app.Event.Emit("status", s)
@@ -261,6 +272,8 @@ func newDesktop() *Desktop {
 					d.power.Handle(lp)
 				}
 				switch msg {
+				case 0x02b1: // WM_WTSSESSION_CHANGE
+					d.recovery.Handle(hwnd, wp, lp)
 				case 0x007e, 0x0219, 0x0218: // WM_DISPLAYCHANGE、WM_DEVICECHANGE、WM_POWERBROADCAST
 					d.refresh()
 				}
@@ -291,8 +304,18 @@ func Run() {
 	}
 	d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		go func() {
-			application.InvokeSync(func() { d.power.Start(uintptr(d.window.NativeWindow())) })
+			application.InvokeSync(func() {
+				hwnd := uintptr(d.window.NativeWindow())
+				d.power.Start(hwnd)
+				if err := d.recovery.Start(hwnd, d.power.Enabled, func() bool { return d.Status().Busy() }, d.power.WakeConsole, d.reportRecovery); err != nil {
+					d.reportRecovery(err)
+				}
+			})
 			display.Run(d.images, &d.keys, d.power, d.changes, d.quit, d.protection, d.publish)
+			if err := application.InvokeSyncWithError(d.recovery.Stop); err != nil {
+				log.Print(err)
+			}
+			d.recovery.Wait()
 			if err := d.power.Stop(); err != nil {
 				log.Print(err)
 			}

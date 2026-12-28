@@ -11,6 +11,7 @@
 /images/
 /rescue.json
 /wake.json
+/wake-*.json
 /.env*
 
 # Keep only build inputs and published README illustrations
