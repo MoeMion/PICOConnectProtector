@@ -6,6 +6,8 @@
   · <a href="https://github.com/MoeMion/PICOConnectProtector/releases/latest">Latest release notes</a>
 </p>
 
+[Build and test the experimental macOS app](macos/README.md#english)
+
 When you stream your desktop from the host PC to [PICO Space Pro](https://www.picoxr.com/cn/products/pico-space-pro) through PICO Connect, the app automatically covers the monitors you select.
 
 ![PICO Space Pro with two protected monitors](docs/space-pro.png)

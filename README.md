@@ -6,6 +6,8 @@
   · <a href="https://github.com/MoeMion/PICOConnectProtector/releases/latest">最新版发布说明</a>
 </p>
 
+[macOS 实验版的构建与测试说明](macos/README.md)
+
 通过 PICO 互联将主机桌面串流到 [PICO Space Pro](https://www.picoxr.com/cn/products/pico-space-pro) 时，隐私屏会自动遮住您选中的显示器。
 
 ![PICO Space Pro 与两台受保护的显示器](docs/space-pro.png)
